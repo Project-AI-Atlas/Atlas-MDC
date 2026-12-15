@@ -1,4 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AuthGatePanel,
+  KeyVaultUnlockModal,
+  ModelRegistryPanel,
+  VaultPanel
+} from '@project-yantra/yantra-sdk';
+import { X } from 'lucide-react';
 import { AppShell, type DesignSubTab, type ToastNotice, type TopPillar } from './components/AppShell';
 import { DealHub } from './components/DealHub';
 import { EmailProposalModal } from './components/EmailProposalModal';
@@ -19,6 +26,18 @@ import {
   sanitizeProject,
   saveWorkspaceState
 } from './engine/storageAdapter';
+import {
+  loadSavedCanvasId,
+  saveCanvasId,
+  type CorporateCanvasId
+} from './theme/corporatePalettes';
+import {
+  ATLAS_MDC_APP_ID,
+  signOutAtlasMdc,
+  yantraAuth,
+  yantraStorage,
+  yantraVault
+} from './yantra/yantraClient';
 import type {
   ColorPalette,
   ContainerSpec,
@@ -29,6 +48,11 @@ import type {
   SupplyChainDataset,
   SupplyChainSku
 } from './types/mdc';
+
+const YantraAuthGate = AuthGatePanel as unknown as React.ComponentType<Record<string, unknown>>;
+const YantraUnlockModal = KeyVaultUnlockModal as unknown as React.ComponentType<Record<string, unknown>>;
+const YantraKoshPanel = ModelRegistryPanel as unknown as React.ComponentType<Record<string, unknown>>;
+const YantraVaultPanel = VaultPanel as unknown as React.ComponentType<Record<string, unknown>>;
 
 export default function App() {
   const [initialBoot] = useState(() => loadWorkspaceWithMigration(DEFAULT_GOOGLE_CLIENT_ID));
@@ -51,6 +75,7 @@ export default function App() {
   const [supplyIntel, setSupplyIntel] = useState<SupplyChainDataset>(initialBoot.state.supplyIntel);
   const [logoDataUrl, setLogoDataUrl] = useState<string>(initialBoot.state.logoDataUrl);
   const [clientId] = useState<string>(initialBoot.state.clientId);
+  const [canvasId, setCanvasId] = useState<CorporateCanvasId>(() => loadSavedCanvasId());
 
   const [driveToken, setDriveToken] = useState('');
   const [driveStatus, setDriveStatus] = useState('Local Ready');
@@ -64,9 +89,42 @@ export default function App() {
   const [emailModalOpen, setEmailModalOpen] = useState(false);
   const [corporateTemplate, setCorporateTemplate] = useState<StoredPptxTemplate | null>(null);
 
+  // Yantra SDK modal & session state
+  const [yantraModal, setYantraModal] = useState<'none' | 'auth' | 'unlock' | 'vault' | 'kosh'>('none');
+  const [yantraSignedIn, setYantraSignedIn] = useState<boolean>(() => {
+    try {
+      const authAny = yantraAuth as unknown as { isAuthenticated?: () => boolean };
+      return Boolean(authAny.isAuthenticated?.());
+    } catch {
+      return false;
+    }
+  });
+  const [yantraVaultUnlocked, setYantraVaultUnlocked] = useState<boolean>(() => {
+    try {
+      return yantraVault.isVaultUnlocked();
+    } catch {
+      return false;
+    }
+  });
+
+  const refreshYantraStatus = () => {
+    try {
+      const authAny = yantraAuth as unknown as { isAuthenticated?: () => boolean };
+      setYantraSignedIn(Boolean(authAny.isAuthenticated?.()));
+    } catch {
+      setYantraSignedIn(false);
+    }
+    try {
+      setYantraVaultUnlocked(yantraVault.isVaultUnlocked());
+    } catch {
+      setYantraVaultUnlocked(false);
+    }
+  };
+
   useEffect(() => {
     loadCorporatePptxTemplate().then(setCorporateTemplate).catch(() => {});
   }, [pillar]);
+
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
 
   const pushToast = (message: string, tone: ToastNotice['tone'] = 'success') => {
@@ -129,6 +187,21 @@ export default function App() {
     logoDataUrl,
     clientId
   ]);
+
+  const handleChangeCanvasId = (nextId: CorporateCanvasId) => {
+    setCanvasId(nextId);
+    saveCanvasId(nextId);
+  };
+
+  const handleYantraSignOut = async () => {
+    try {
+      await signOutAtlasMdc();
+      refreshYantraStatus();
+      pushToast('Signed out of Yantra Cloud & locked Key Vault.', 'info');
+    } catch {
+      pushToast('Sign out completed locally.', 'info');
+    }
+  };
 
   const currentProject = useMemo(
     () => sanitizeProject(projects.find(p => p.id === editingId) || projects[0], standards),
@@ -333,17 +406,25 @@ export default function App() {
         eng={eng}
         standards={standards}
         logoDataUrl={logoDataUrl}
+        canvasId={canvasId}
         lastSavedAt={lastSavedAt}
         migratedFrom={initialBoot.migratedFrom}
         driveToken={driveToken}
         driveStatus={driveStatus}
+        yantraSignedIn={yantraSignedIn}
+        yantraVaultUnlocked={yantraVaultUnlocked}
         whatIfOpen={whatIfOpen}
         toasts={toasts}
         onSelectProject={id => setEditingId(id)}
+        onChangeCanvasId={handleChangeCanvasId}
         onNavigatePillar={setPillar}
         onNavigateStudio={handleNavigateStudio}
         onOpenSaveModal={mode => setSaveOpenModal({ open: true, mode })}
         onOpenEmailModal={() => setEmailModalOpen(true)}
+        onOpenYantraAuth={() => setYantraModal('auth')}
+        onOpenYantraVault={() => setYantraModal(yantraVaultUnlocked ? 'vault' : 'unlock')}
+        onOpenYantraKosh={() => setYantraModal('kosh')}
+        onYantraSignOut={handleYantraSignOut}
         onGoogleSignIn={handleGoogleSignIn}
         onToggleWhatIf={() => setWhatIfOpen(prev => !prev)}
         onDismissToast={id => setToasts(prev => prev.filter(t => t.id !== id))}
@@ -515,6 +596,87 @@ export default function App() {
           if (status.includes('✓')) pushToast(`Google Drive: ${status}`);
         }}
       />
+
+      {/* Yantra SDK Modals (Auth, Vault Unlock, Vault Manager, Yantra Kosh) */}
+      {yantraModal !== 'none' && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4">
+          <div className="bg-white text-slate-900 rounded-2xl shadow-2xl border border-slate-200 w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden">
+            <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+              <div className="text-xs font-black uppercase tracking-wider text-[#002870]">
+                {yantraModal === 'auth' && 'Yantra Cloud Sign In (Google Drive / OneDrive)'}
+                {yantraModal === 'unlock' && 'Unlock Yantra Key Vault'}
+                {yantraModal === 'vault' && 'Yantra Key Vault & Provider Wallets'}
+                {yantraModal === 'kosh' && 'Yantra Kosh — Model Registry'}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setYantraModal('none');
+                  refreshYantraStatus();
+                }}
+                className="p-1.5 rounded-lg hover:bg-slate-200 text-slate-600"
+                aria-label="Close modal"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4">
+              {yantraModal === 'auth' && (
+                <YantraAuthGate
+                  auth={yantraAuth}
+                  storage={yantraStorage}
+                  appName="ATLAS | MDC Configurator"
+                  onAuthenticated={() => {
+                    refreshYantraStatus();
+                    setYantraModal('none');
+                    pushToast('Connected to Yantra Cloud.');
+                  }}
+                />
+              )}
+
+              {yantraModal === 'unlock' && (
+                <YantraUnlockModal
+                  vault={yantraVault}
+                  vaultManager={yantraVault}
+                  isOpen={true}
+                  onUnlocked={() => {
+                    refreshYantraStatus();
+                    setYantraModal('vault');
+                    pushToast('Yantra Key Vault unlocked.');
+                  }}
+                  onClose={() => {
+                    setYantraModal('none');
+                    refreshYantraStatus();
+                  }}
+                />
+              )}
+
+              {yantraModal === 'vault' && (
+                <YantraVaultPanel
+                  vault={yantraVault}
+                  vaultManager={yantraVault}
+                  storage={yantraStorage}
+                  appId={ATLAS_MDC_APP_ID}
+                  onLocked={() => {
+                    refreshYantraStatus();
+                    setYantraModal('none');
+                    pushToast('Key Vault locked.', 'info');
+                  }}
+                />
+              )}
+
+              {yantraModal === 'kosh' && (
+                <YantraKoshPanel
+                  vault={yantraVault}
+                  vaultManager={yantraVault}
+                  appId={ATLAS_MDC_APP_ID}
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }
