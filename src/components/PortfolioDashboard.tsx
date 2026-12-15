@@ -1,12 +1,18 @@
 import React, { useMemo, useState } from 'react';
-import { BarChart3, Sparkles } from 'lucide-react';
+import { BarChart3, Cpu, KeyRound, Sparkles } from 'lucide-react';
 import { formatMoney } from '../engine/engineeringEngine';
 import { exportFullProposalWorkbookXlsx } from '../engine/excelExporter';
 import {
   analyzeCostPerMwDeviation,
-  buildPortfolioBenchmarks,
-  runAiPortfolioRootCauseDiagnosis
+  buildPortfolioBenchmarks
 } from '../engine/portfolioAnalyzer';
+import {
+  loadAtlasRoutingGoal,
+  runAtlasCaaSCompletion,
+  saveAtlasRoutingGoal,
+  yantraVault,
+  type RoutingGoal
+} from '../yantra/yantraClient';
 import type {
   EngineeringResult,
   MasterStandards,
@@ -24,8 +30,17 @@ interface PortfolioDashboardProps {
   standards: MasterStandards;
   supplyItems: SupplyChainSku[];
   logoDataUrl?: string;
+  vaultUnlocked?: boolean;
+  onOpenVault?: () => void;
+  onOpenKosh?: () => void;
   onSelectDeal: (id: string, stage?: 1 | 2 | 3) => void;
 }
+
+const GOAL_OPTIONS: { id: RoutingGoal; label: string; hint: string }[] = [
+  { id: 'cheapest', label: 'Economy', hint: 'Lowest cost / free models' },
+  { id: 'fastest', label: 'Fast', hint: 'Low-latency synthesis' },
+  { id: 'best_quality', label: 'Studio', hint: 'Highest reasoning quality' }
+];
 
 export const PortfolioDashboard: React.FC<PortfolioDashboardProps> = ({
   projects,
@@ -35,6 +50,9 @@ export const PortfolioDashboard: React.FC<PortfolioDashboardProps> = ({
   standards,
   supplyItems,
   logoDataUrl,
+  vaultUnlocked,
+  onOpenVault,
+  onOpenKosh,
   onSelectDeal
 }) => {
   const benchmarks = useMemo(
@@ -46,11 +64,15 @@ export const PortfolioDashboard: React.FC<PortfolioDashboardProps> = ({
   const [targetId, setTargetId] = useState<string>(
     benchmarks[1]?.project.id || benchmarks[0]?.project.id || ''
   );
-  const [byokKey, setByokKey] = useState('');
+  const [routingGoal, setRoutingGoal] = useState<RoutingGoal>(() => loadAtlasRoutingGoal());
   const [customQuestion, setCustomQuestion] = useState('');
   const [aiNarrative, setAiNarrative] = useState('');
+  const [aiMeta, setAiMeta] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState('');
+
+  const isVaultOpen =
+    typeof vaultUnlocked === 'boolean' ? vaultUnlocked : yantraVault.isVaultUnlocked();
 
   const baseRow =
     benchmarks.find(b => b.project.id === baseId) || benchmarks[0];
@@ -62,19 +84,39 @@ export const PortfolioDashboard: React.FC<PortfolioDashboardProps> = ({
     return analyzeCostPerMwDeviation(baseRow, targetRow, standards);
   }, [baseRow, targetRow, standards]);
 
+  const handleChangeGoal = (g: RoutingGoal) => {
+    setRoutingGoal(g);
+    saveAtlasRoutingGoal(g);
+  };
+
   const handleRunAiDiagnosis = async () => {
     if (!variance || !baseRow || !targetRow) return;
     setAiLoading(true);
     setAiError('');
+    setAiMeta('');
     try {
-      const txt = await runAiPortfolioRootCauseDiagnosis(
-        byokKey,
-        variance,
-        baseRow,
-        targetRow,
-        customQuestion
-      );
-      setAiNarrative(txt);
+      const driverLines = variance.items
+        .map(it => `- ${it.driver}: ${it.deltaPerMwInr >= 0 ? '+' : ''}${Math.round(it.deltaPerMwInr)} INR/MW (${it.explanation})`)
+        .join('\n');
+
+      const userPrompt = `Compare two AI Data Center proposals and provide a concise executive value-engineering diagnosis (3-4 bullet points, grounded in numbers):
+Baseline (A): ${baseRow.project.name} (${baseRow.mwContinuous} MW, ${baseRow.project.cityQuery}, ${baseRow.project.uptimeTier}, PUE ${baseRow.eng.pueAnnualized}, Cost/MW ${Math.round(baseRow.costPerMwInr)} INR)
+Target (B): ${targetRow.project.name} (${targetRow.mwContinuous} MW, ${targetRow.project.cityQuery}, ${targetRow.project.uptimeTier}, PUE ${targetRow.eng.pueAnnualized}, Cost/MW ${Math.round(targetRow.costPerMwInr)} INR)
+
+Variance Drivers:
+${driverLines}
+
+${customQuestion.trim() ? `Specific User Question: ${customQuestion.trim()}` : 'Highlight the top 2-3 actionable levers to optimize Cost/MW without compromising reliability.'}`;
+
+      const res = await runAtlasCaaSCompletion({
+        capability: 'portfolio_diagnosis',
+        systemPrompt:
+          'You are a Principal Data Center Infrastructure Partner specializing in HPC/AI liquid-cooled CapEx and TCO optimization.',
+        userPrompt,
+        goal: routingGoal
+      });
+      setAiNarrative(res.text);
+      setAiMeta(`${res.modelId} • ${res.goal}`);
     } catch (err: unknown) {
       setAiError((err as Error)?.message || 'AI diagnosis failed.');
     } finally {
@@ -264,43 +306,87 @@ export const PortfolioDashboard: React.FC<PortfolioDashboardProps> = ({
             })}
           </div>
 
-          {/* Optional BYOK Gemini Root-Cause Deep Dive */}
+          {/* Multi-Provider AI Root-Cause Deep Dive (Economy · Fast · Studio) */}
           <div className="p-4 rounded-xl bg-blue-50/50 border border-blue-200 space-y-3">
-            <div className="font-bold navy-text flex items-center gap-1.5">
-              <Sparkles className="w-4 h-4 coral-text" />
-              AI Root-Cause & Value-Engineering Analyst (BYOK Gemini — Session Only)
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-bold navy-text flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4 coral-text" />
+                <span>AI Root-Cause & Value-Engineering Analyst</span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5">
+                  {GOAL_OPTIONS.map(g => (
+                    <button
+                      key={g.id}
+                      type="button"
+                      onClick={() => handleChangeGoal(g.id)}
+                      title={g.hint}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition ${
+                        routingGoal === g.id
+                          ? 'coral-bg text-white'
+                          : 'text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      {g.label}
+                    </button>
+                  ))}
+                </div>
+
+                {onOpenKosh && (
+                  <button
+                    type="button"
+                    onClick={onOpenKosh}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-[11px] font-bold navy-text"
+                  >
+                    <Cpu className="w-3.5 h-3.5" />
+                    <span>AI Models</span>
+                  </button>
+                )}
+
+                {!isVaultOpen && onOpenVault && (
+                  <button
+                    type="button"
+                    onClick={onOpenVault}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 text-[11px] font-bold"
+                  >
+                    <KeyRound className="w-3.5 h-3.5" />
+                    <span>Unlock Vault</span>
+                  </button>
+                )}
+              </div>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-              <input
-                type="password"
-                value={byokKey}
-                onChange={e => setByokKey(e.target.value)}
-                placeholder="Gemini API Key (AIzaSy...)"
-                className="border border-slate-300 rounded-lg px-3 py-1.5 bg-white font-mono"
-              />
+
+            <div className="flex flex-col sm:flex-row gap-2.5">
               <input
                 type="text"
                 value={customQuestion}
                 onChange={e => setCustomQuestion(e.target.value)}
                 placeholder="Optional question e.g. How to cut Cost/MW without dropping Tier III?"
-                className="border border-slate-300 rounded-lg px-3 py-1.5 bg-white"
+                className="flex-1 border border-slate-300 rounded-lg px-3 py-1.5 bg-white"
               />
               <button
                 onClick={handleRunAiDiagnosis}
                 disabled={aiLoading}
-                className="px-4 py-1.5 rounded-lg navy-bg text-white font-bold"
+                className="px-4 py-1.5 rounded-lg navy-bg text-white font-bold whitespace-nowrap disabled:opacity-50"
               >
                 {aiLoading ? 'Analyzing Root Causes...' : 'Run AI Root-Cause Diagnosis'}
               </button>
             </div>
+
             {aiError && (
               <div className="text-red-700 font-bold bg-red-50 border border-red-200 px-3 py-2 rounded-lg">
                 {aiError}
               </div>
             )}
             {aiNarrative && (
-              <div className="p-3.5 rounded-xl bg-white border border-blue-200 text-slate-800 whitespace-pre-line leading-relaxed">
-                {aiNarrative}
+              <div className="p-3.5 rounded-xl bg-white border border-blue-200 text-slate-800 space-y-2">
+                {aiMeta && (
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Model: {aiMeta}
+                  </div>
+                )}
+                <div className="whitespace-pre-line leading-relaxed">{aiNarrative}</div>
               </div>
             )}
           </div>
