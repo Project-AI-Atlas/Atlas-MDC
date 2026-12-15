@@ -414,13 +414,17 @@ export function computeEngineeringV13(
       ? project.monthlyClimate
       : synthesizeMonthlyClimate(project.peakDryBulb, project.peakWetBulb, project.relHumidityPct);
 
+  const evaluatePsychrometric = hasDlcRacks || activeRacks.length === 0;
   const monthlyProfile = baseClimate.map(mc => {
     let mode: 'FreeCooling' | 'AdiabaticSpray' | 'TrimChiller' | 'DryChiller' | 'AirCooling' = 'FreeCooling';
     let evapFactor = 0.0;
     let chillerFrac = 0.0;
-    if (!hasDlcRacks || project.waterAvailability === 'Zero') {
-      mode = project.waterAvailability === 'Zero' ? 'DryChiller' : 'AirCooling';
+    if (project.waterAvailability === 'Zero') {
+      mode = 'DryChiller';
       chillerFrac = 0.45;
+    } else if (!evaluatePsychrometric) {
+      mode = 'AirCooling';
+      chillerFrac = 0.42;
     } else if (mc.dryBulbC <= facilityLoopLimitC) {
       mode = 'FreeCooling';
       evapFactor = 0.02;
@@ -469,14 +473,14 @@ export function computeEngineeringV13(
       ? recommendedCoolingMode
       : project.coolingOverrideMode;
 
-  const pueAnnualized =
-    totalDesignContKw > 0
-      ? Number((1.085 + avgChillerFrac * 0.11 + (totalAirKw / Math.max(1, totalDesignContKw)) * 0.14).toFixed(3))
-      : 1.15;
-  const puePeakDesign =
-    totalDesignContKw > 0
-      ? Number((1.09 + (trimChillerKw > 0 ? 0.048 : 0.02) + (totalAirKw / Math.max(1, totalDesignContKw)) * 0.14).toFixed(3))
-      : 1.15;
+  const previewAirFrac =
+    totalDesignContKw > 0 ? totalAirKw / Math.max(1, totalDesignContKw) : 0.12;
+  const pueAnnualized = Number(
+    (1.085 + avgChillerFrac * 0.11 + previewAirFrac * 0.14).toFixed(3)
+  );
+  const puePeakDesign = Number(
+    (1.09 + (trimChillerMonths > 0 || project.waterAvailability === 'Zero' ? 0.048 : 0.02) + previewAirFrac * 0.14).toFixed(3)
+  );
 
   const totalFacilityPeakKw = Math.round(totalNameplatePeakKw * puePeakDesign);
   const totalFacilityPeakKva = Math.round(totalFacilityPeakKw / 0.9);
@@ -709,8 +713,21 @@ export function computeEngineeringV13(
 
   const internalCduCount = extCduUnits;
   const internalCduFootprintSqm = Number((internalCduCount * 1.44).toFixed(1));
+  // Explicit 2%-5% DLC rack metal chassis & power-shelf radiation + latent dehumidification floor
+  const dlcChassisRadiationKw = dlcDesignKw * 0.025;
+  const acRoomSensibleKw =
+    project.airCoolingType === 'PAC'
+      ? acDesignKw
+      : acDesignKw * 0.08; // Residual ambient load when RDHX/In-Row handles primary AC rack heat
+  const roomPacDemandKw = Math.max(
+    totalAirKw,
+    dlcChassisRadiationKw + acRoomSensibleKw,
+    pods.length * 45
+  );
   const pacCalc =
-    pods.length > 0 ? calcRedundantUnits(Math.max(totalAirKw, pods.length * 45), 80, project.uptimeTier) : { activeN: 0, redundantR: 0, total: 0 };
+    pods.length > 0
+      ? calcRedundantUnits(roomPacDemandKw, 80, project.uptimeTier)
+      : { activeN: 0, redundantR: 0, total: 0 };
   const mandatoryPacCount = pods.length > 0 ? Math.max(pods.length, pacCalc.total) : 0;
   const pacFootprintSqm = Number((mandatoryPacCount * 2.2).toFixed(1));
   const pduFootprintSqm = Number((pods.length * 1.8).toFixed(1));
@@ -1386,6 +1403,23 @@ export function computeEngineeringV13(
     rawValidations.push({ status: 'FAIL', code: 'VAL-00', title: 'No IT Racks Configured', msg: 'Add IT racks in Stage 1 (or click Auto-Fit) to size containers, cooling, pumps, and power.' });
   } else {
     rawValidations.push({ status: 'PASS', code: 'VAL-00', title: 'IT Compute Load Defined', msg: `${activeRacks.length} racks (${(dlcDesignKw / 1000).toFixed(2)} MW DLC / ${(acDesignKw / 1000).toFixed(2)} MW AC).` });
+  }
+
+  const maxAcRackKw = acRacks.reduce((mx, r) => Math.max(mx, r.peakKw || 0), 0);
+  if (maxAcRackKw >= 25 && project.airCoolingType === 'PAC') {
+    rawValidations.push({
+      status: 'FAIL',
+      code: 'VAL-AC25',
+      title: `AC Rack Density (${maxAcRackKw} kW) Exceeds Room PAC Limit (15 kW)`,
+      msg: `Air-cooled racks >= 25 kW require close-coupled RDHX or In-Row cooling alongside container Room PACs.`
+    });
+  } else if (maxAcRackKw > 15 && maxAcRackKw < 25 && project.airCoolingType === 'PAC') {
+    rawValidations.push({
+      status: 'WARNING',
+      code: 'VAL-AC15',
+      title: `Transitional AC Density (${maxAcRackKw} kW/rack on Room PAC)`,
+      msg: `Room PAC cools up to 15 kW/rack cleanly; between 15–25 kW/rack consider In-Row or RDHX to avoid aisle hotspots.`
+    });
   }
 
   if (inletTempViolation) {
