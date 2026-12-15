@@ -21,11 +21,14 @@ export const YANTRA_KOSH_CATALOG_URL =
 
 const ROUTING_GOAL_STORAGE_KEY = 'atlas_mdc_routing_goal_v1';
 
+const viteEnv: Record<string, string | undefined> =
+  ((import.meta as unknown as { env?: Record<string, string | undefined> }).env) || {};
+
 export const yantraAuth = new YantraAuth({
-  googleClientId: import.meta.env.VITE_GOOGLE_CLIENT_ID || '',
-  microsoftClientId: import.meta.env.VITE_MICROSOFT_CLIENT_ID || '',
+  googleClientId: viteEnv.VITE_GOOGLE_CLIENT_ID || '',
+  microsoftClientId: viteEnv.VITE_MICROSOFT_CLIENT_ID || '',
   redirectUri: window.location.origin + window.location.pathname,
-  adminEmails: (import.meta.env.VITE_ADMIN_EMAILS || '')
+  adminEmails: (viteEnv.VITE_ADMIN_EMAILS || '')
     .split(',')
     .map((e: string) => e.trim())
     .filter(Boolean)
