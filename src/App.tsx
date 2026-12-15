@@ -1,19 +1,17 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import {
-  KeyVaultUnlockModal,
-  ModelRegistryPanel,
-  VaultPanel
-} from '@project-yantra/yantra-sdk';
 import { X } from 'lucide-react';
 import { AppShell, type DesignSubTab, type ToastNotice, type TopPillar } from './components/AppShell';
 import type { AccountProfile } from './components/AccountMenu';
 import { AtlasCloudSignInModal } from './components/AtlasCloudSignInModal';
+import { ClientReviewDrawer } from './components/ClientReviewDrawer';
 import { DealHub } from './components/DealHub';
 import { EmailProposalModal } from './components/EmailProposalModal';
+import { MdcKeyVaultModal } from './components/MdcKeyVaultModal';
+import { MdcModelRegistryModal } from './components/MdcModelRegistryModal';
 import { PortfolioDashboard } from './components/PortfolioDashboard';
 import { DealStudio } from './components/DealStudio';
 import { MasterCrudHub } from './components/MasterCrudHub';
-import { Stage3Outputs } from './components/Stage3Outputs';
+import { Stage3Outputs, type OutputSubView } from './components/Stage3Outputs';
 import { SupplyChainHub } from './components/SupplyChainHub';
 import { WorkspaceSaveOpenModal } from './components/WorkspaceSaveOpenModal';
 import { COLOR_THEMES } from './data/masterCatalog';
@@ -34,11 +32,10 @@ import {
   type CorporateCanvasId
 } from './theme/corporatePalettes';
 import {
-  ATLAS_MDC_APP_ID,
   getAtlasAuthSnapshot,
+  hydrateLiveUserProfile,
   initAtlasAuthSession,
   signOutAtlasMdc,
-  yantraStorage,
   yantraVault
 } from './yantra/yantraClient';
 import type {
@@ -52,16 +49,14 @@ import type {
   SupplyChainSku
 } from './types/mdc';
 
-const YantraUnlockModal = KeyVaultUnlockModal as unknown as React.ComponentType<Record<string, unknown>>;
-const YantraKoshPanel = ModelRegistryPanel as unknown as React.ComponentType<Record<string, unknown>>;
-const YantraVaultPanel = VaultPanel as unknown as React.ComponentType<Record<string, unknown>>;
-
 export default function App() {
   const [initialBoot] = useState(() => loadWorkspaceWithMigration(DEFAULT_GOOGLE_CLIENT_ID));
   const [pillar, setPillar] = useState<TopPillar>('deal_hub');
   const [studioStage, setStudioStage] = useState<1 | 2 | 3>(1);
   const [designSubTab, setDesignSubTab] = useState<DesignSubTab>('mep_bom');
+  const [outputSubView, setOutputSubView] = useState<OutputSubView>('summary_ashrae');
   const [whatIfOpen, setWhatIfOpen] = useState(false);
+  const [reviewNotesOpen, setReviewNotesOpen] = useState(false);
 
   const [projects, setProjects] = useState<ProjectDeal[]>(initialBoot.state.projects);
   const [editingId, setEditingId] = useState<string>(initialBoot.state.editingId);
@@ -92,8 +87,8 @@ export default function App() {
   const [emailModalOpen, setEmailModalOpen] = useState(false);
   const [corporateTemplate, setCorporateTemplate] = useState<StoredPptxTemplate | null>(null);
 
-  // Cloud Auth & Vault state
-  const [yantraModal, setYantraModal] = useState<'none' | 'auth' | 'unlock' | 'vault' | 'kosh'>('none');
+  // MDC Cloud Auth, Native Key Vault & Native AI Model Registry modals
+  const [mdcModal, setMdcModal] = useState<'none' | 'auth' | 'vault' | 'kosh'>('none');
   const [yantraSignedIn, setYantraSignedIn] = useState<boolean>(() => getAtlasAuthSnapshot().signedIn);
   const [yantraVaultUnlocked, setYantraVaultUnlocked] = useState<boolean>(() => {
     try {
@@ -118,7 +113,7 @@ export default function App() {
     }
   };
 
-  // Initialize OAuth redirect callback & session listener on boot
+  // Initialize OAuth redirect callback, hydrate Google/Microsoft DP, & auto-unlock remembered vault
   useEffect(() => {
     let cleanup: (() => void) | undefined;
     initAtlasAuthSession(refreshYantraStatus)
@@ -131,7 +126,7 @@ export default function App() {
     };
   }, []);
 
-  // Apply full corporate palette CSS variables across the entire app
+  // Apply full corporate palette CSS variables across the entire app (including docked nav rail)
   useEffect(() => {
     applyCorporatePaletteToDocument(canvasId);
   }, [canvasId]);
@@ -178,9 +173,7 @@ export default function App() {
           };
         });
       })
-      .catch(() => {
-        // Offline or local dev without public file; keep cached/seeded DB
-      });
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
@@ -269,9 +262,14 @@ export default function App() {
     );
   };
 
-  const handleNavigateStudio = (stage: 1 | 2 | 3, subTab?: DesignSubTab) => {
+  const handleNavigateStudio = (
+    stage: 1 | 2 | 3,
+    subTab?: DesignSubTab,
+    outView?: OutputSubView
+  ) => {
     setStudioStage(stage);
     if (subTab) setDesignSubTab(subTab);
+    if (outView) setOutputSubView(outView);
     setPillar('deal_studio');
   };
 
@@ -289,7 +287,7 @@ export default function App() {
     setIsDirty(false);
     setStudioStage(1);
     setPillar('deal_studio');
-    pushToast(`Created "${np.name}" — opened Requirements Wizard.`);
+    pushToast(`Created "${np.name}" — opened 1. Input.`);
   };
 
   const handleCloneDeal = (id: string) => {
@@ -418,7 +416,7 @@ export default function App() {
       if (data.standards) {
         setStandards(prev => ({ ...prev, ...(data.standards as Partial<MasterStandards>) }));
       }
-      pushToast(`Loaded Master Catalog from ${fileName} (${counts.join(', ')}).`);
+      pushToast(`Loaded Shared Master Data from ${fileName} (${counts.join(', ')}).`);
       return;
     }
     const rawList = Array.isArray(data?.projects) ? data.projects : [data];
@@ -439,9 +437,16 @@ export default function App() {
     }
   };
 
-  const handleGoogleSignIn = () => {
-    setYantraModal('auth');
+  const handleOpenCloudAuth = () => {
+    setMdcModal('auth');
   };
+
+  const currentStageLabel =
+    studioStage === 1
+      ? '1. Input Wizard'
+      : studioStage === 2
+        ? `2. Design (${designSubTab})`
+        : `3. Output (${outputSubView})`;
 
   return (
     <>
@@ -449,6 +454,7 @@ export default function App() {
         pillar={pillar}
         studioStage={studioStage}
         designSubTab={designSubTab}
+        outputSubView={outputSubView}
         projects={projects}
         currentProject={currentProject}
         eng={eng}
@@ -471,11 +477,12 @@ export default function App() {
         onNavigateStudio={handleNavigateStudio}
         onOpenSaveModal={mode => setSaveOpenModal({ open: true, mode })}
         onOpenEmailModal={() => setEmailModalOpen(true)}
-        onOpenYantraAuth={() => setYantraModal('auth')}
-        onOpenYantraVault={() => setYantraModal(yantraVaultUnlocked ? 'vault' : 'unlock')}
-        onOpenYantraKosh={() => setYantraModal('kosh')}
+        onOpenReviewNotes={() => setReviewNotesOpen(true)}
+        onOpenYantraAuth={handleOpenCloudAuth}
+        onOpenYantraVault={() => setMdcModal('vault')}
+        onOpenYantraKosh={() => setMdcModal('kosh')}
         onYantraSignOut={handleYantraSignOut}
-        onGoogleSignIn={handleGoogleSignIn}
+        onGoogleSignIn={handleOpenCloudAuth}
         onToggleWhatIf={() => setWhatIfOpen(prev => !prev)}
         onDismissToast={id => setToasts(prev => prev.filter(t => t.id !== id))}
       >
@@ -489,8 +496,8 @@ export default function App() {
             supplyItems={supplyIntel.items}
             logoDataUrl={logoDataUrl}
             vaultUnlocked={yantraVaultUnlocked}
-            onOpenVault={() => setYantraModal(yantraVaultUnlocked ? 'vault' : 'unlock')}
-            onOpenKosh={() => setYantraModal('kosh')}
+            onOpenVault={() => setMdcModal('vault')}
+            onOpenKosh={() => setMdcModal('kosh')}
             onSelectDeal={(id, st) => {
               handleSelectProject(id);
               if (st) setStudioStage(st);
@@ -519,7 +526,7 @@ export default function App() {
             onDeleteDeal={handleDeleteDeal}
             onOpenSaveModal={mode => setSaveOpenModal({ open: true, mode })}
             onImportLocalFile={handleImportLocalFile}
-            onGoogleSignIn={handleGoogleSignIn}
+            onGoogleSignIn={handleOpenCloudAuth}
           />
         )}
 
@@ -536,6 +543,7 @@ export default function App() {
             stage={studioStage}
             designSubTab={designSubTab}
             whatIfOpen={whatIfOpen}
+            onOpenReviewNotes={() => setReviewNotesOpen(true)}
             onChangeStage={setStudioStage}
             onChangeDesignSubTab={setDesignSubTab}
             onCloseWhatIf={() => setWhatIfOpen(false)}
@@ -556,6 +564,11 @@ export default function App() {
                 palette={palette}
                 logoDataUrl={logoDataUrl}
                 corporateTemplate={corporateTemplate}
+                activeSubView={outputSubView}
+                onChangeSubView={setOutputSubView}
+                vaultUnlocked={yantraVaultUnlocked}
+                onOpenVault={() => setMdcModal('vault')}
+                onOpenKosh={() => setMdcModal('kosh')}
                 onOpenEmailModal={() => setEmailModalOpen(true)}
                 onUpdatePalette={(k, hex) => setPalette(prev => ({ ...prev, [k]: hex }))}
                 onApplyTheme={thKey => {
@@ -576,6 +589,9 @@ export default function App() {
             currentProject={currentProject}
             eng={eng}
             standards={standards}
+            vaultUnlocked={yantraVaultUnlocked}
+            onOpenVault={() => setMdcModal('vault')}
+            onOpenKosh={() => setMdcModal('kosh')}
             onUpdateSupplyIntel={setSupplyIntel}
           />
         )}
@@ -612,12 +628,22 @@ export default function App() {
               a.download = `mdc_master_catalog_${new Date().toISOString().slice(0, 10)}.json`;
               a.click();
               URL.revokeObjectURL(url);
-              pushToast('Exported Master Catalog JSON.');
+              pushToast('Exported Shared Master Catalog JSON.');
             }}
             onImportMasterJson={handleImportLocalFile}
           />
         )}
       </AppShell>
+
+      {/* Reusable Mandala-Style Client Review Notes & Stylus Sketch Drawer */}
+      <ClientReviewDrawer
+        isOpen={reviewNotesOpen}
+        onClose={() => setReviewNotesOpen(false)}
+        project={currentProject}
+        currentStage={studioStage}
+        currentStageLabel={currentStageLabel}
+        onUpdateProject={updateCurrentProject}
+      />
 
       <EmailProposalModal
         isOpen={emailModalOpen}
@@ -641,33 +667,32 @@ export default function App() {
         nonItCatalog={nonItCatalog}
         standards={standards}
         driveToken={driveToken}
-        onGoogleSignIn={handleGoogleSignIn}
+        onGoogleSignIn={handleOpenCloudAuth}
         onImportLocalFile={handleImportLocalFile}
         onLoadedRemoteObject={handleLoadedRemoteObject}
         onDriveSyncStatus={status => {
           setDriveStatus(status);
           if (status.includes('✓')) {
             setIsDirty(false);
-            pushToast(`Cloud Drive: ${status}`);
+            pushToast(status);
           }
         }}
       />
 
-      {/* Cloud Auth, API Key Vault & AI Models Modals */}
-      {yantraModal !== 'none' && (
+      {/* 100% MDC-Branded Modals (Cloud Auth, Encrypted Key Vault, AI Models & Routing) */}
+      {mdcModal !== 'none' && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4">
-          <div className="bg-white text-slate-900 rounded-2xl shadow-2xl border border-slate-200 w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden">
+          <div className="bg-white text-slate-900 rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl max-h-[88vh] flex flex-col overflow-hidden">
             <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between bg-slate-50">
-              <div className="text-xs font-black uppercase tracking-wider text-[#002870]">
-                {yantraModal === 'auth' && 'ATLAS Cloud Sign In (Google Drive / OneDrive)'}
-                {yantraModal === 'unlock' && 'Unlock ATLAS API Key Vault'}
-                {yantraModal === 'vault' && 'ATLAS API Key Vault & Provider Credits'}
-                {yantraModal === 'kosh' && 'ATLAS AI Model Registry'}
+              <div className="text-xs font-black uppercase tracking-wider navy-text">
+                {mdcModal === 'auth' && 'MDC Cloud Sign In (Google Drive / OneDrive)'}
+                {mdcModal === 'vault' && 'MDC Encrypted API Key Vault'}
+                {mdcModal === 'kosh' && 'MDC AI Models & Routing Goal'}
               </div>
               <button
                 type="button"
                 onClick={() => {
-                  setYantraModal('none');
+                  setMdcModal('none');
                   refreshYantraStatus();
                 }}
                 className="p-1.5 rounded-lg hover:bg-slate-200 text-slate-600"
@@ -677,57 +702,34 @@ export default function App() {
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-4">
-              {yantraModal === 'auth' && (
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5">
+              {mdcModal === 'auth' && (
                 <AtlasCloudSignInModal
-                  onAuthenticated={() => {
+                  onAuthenticated={async () => {
+                    await hydrateLiveUserProfile();
                     refreshYantraStatus();
-                    setYantraModal('none');
-                    pushToast('Connected to Cloud Storage.');
+                    setMdcModal('none');
+                    pushToast('Signed in & connected to Cloud Drive.');
                   }}
                   onContinueOffline={() => {
-                    setYantraModal('none');
+                    setMdcModal('none');
                     pushToast('Continuing in local offline mode.', 'info');
                   }}
                 />
               )}
 
-              {yantraModal === 'unlock' && (
-                <YantraUnlockModal
-                  vault={yantraVault}
-                  vaultManager={yantraVault}
-                  isOpen={true}
-                  onUnlocked={() => {
-                    refreshYantraStatus();
-                    setYantraModal('vault');
-                    pushToast('API Key Vault unlocked.');
-                  }}
-                  onClose={() => {
-                    setYantraModal('none');
-                    refreshYantraStatus();
-                  }}
+              {mdcModal === 'vault' && (
+                <MdcKeyVaultModal
+                  onStatusChange={refreshYantraStatus}
+                  onNotify={(msg, tone) => pushToast(msg, tone || 'success')}
+                  onRequestSignIn={() => setMdcModal('auth')}
                 />
               )}
 
-              {yantraModal === 'vault' && (
-                <YantraVaultPanel
-                  vault={yantraVault}
-                  vaultManager={yantraVault}
-                  storage={yantraStorage}
-                  appId={ATLAS_MDC_APP_ID}
-                  onLocked={() => {
-                    refreshYantraStatus();
-                    setYantraModal('none');
-                    pushToast('Key Vault locked.', 'info');
-                  }}
-                />
-              )}
-
-              {yantraModal === 'kosh' && (
-                <YantraKoshPanel
-                  vault={yantraVault}
-                  vaultManager={yantraVault}
-                  appId={ATLAS_MDC_APP_ID}
+              {mdcModal === 'kosh' && (
+                <MdcModelRegistryModal
+                  onOpenVault={() => setMdcModal('vault')}
+                  onNotify={(msg, tone) => pushToast(msg, tone || 'success')}
                 />
               )}
             </div>
