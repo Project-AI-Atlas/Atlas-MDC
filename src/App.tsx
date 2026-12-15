@@ -16,7 +16,7 @@ import { Stage3Outputs } from './components/Stage3Outputs';
 import { SupplyChainHub } from './components/SupplyChainHub';
 import { WorkspaceSaveOpenModal } from './components/WorkspaceSaveOpenModal';
 import { COLOR_THEMES } from './data/masterCatalog';
-import { DEFAULT_GOOGLE_CLIENT_ID, requestDriveAccessToken } from './engine/drivePicker';
+import { DEFAULT_GOOGLE_CLIENT_ID } from './engine/drivePicker';
 import { buildFirstDraftPatch, computeEngineeringV13 } from './engine/engineeringEngine';
 import { mergeSupplyChainWithDedup } from './engine/supplyMatcher';
 import { loadCorporatePptxTemplate, type StoredPptxTemplate } from './engine/templateStorage';
@@ -383,15 +383,7 @@ export default function App() {
   };
 
   const handleGoogleSignIn = () => {
-    requestDriveAccessToken(
-      clientId,
-      token => {
-        setDriveToken(token);
-        setDriveStatus('Connected');
-        pushToast('Google Drive connected.');
-      },
-      msg => pushToast(msg, 'warning')
-    );
+    setYantraModal('auth');
   };
 
   return (
