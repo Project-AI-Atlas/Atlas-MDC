@@ -241,6 +241,13 @@ export interface LogisticsOverrides {
   safetyLadders?: number;
 }
 
+export interface StoryboardConfirmationState {
+  site?: boolean;
+  compute?: boolean;
+  enclosure?: boolean;
+  resilience?: boolean;
+}
+
 export interface DealReviewNote {
   id: string;
   stage: 1 | 2 | 3;
@@ -416,6 +423,8 @@ export interface ProjectDeal {
   validationWaivers?: Record<string, ValidationWaiver>;
   firstDraftGeneratedAt?: string;
   reviewNotes?: DealReviewNote[];
+  storyboardConfirmed?: StoryboardConfirmationState;
+  storyboardBriefing?: string;
 }
 
 export interface ActiveRackInstance extends RackSku {
