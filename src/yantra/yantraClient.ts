@@ -411,8 +411,8 @@ export async function syncMdcVaultFromCloud(): Promise<VaultSyncInspection> {
     return true;
   };
 
-  // Fallback: if signed into Google Drive and VaultManager didn't locate .yantra-vault via ByodStorage
-  // (e.g. created under another app origin), search Drive for .yantra-vault and import its raw JSON if supported
+  // Search Google Drive for any *.yantra-vault file (including custom-named vaults like my-key-vault.yantra-vault)
+  // and bind it directly into VaultManager & localStorage cache so unlockVault(passphrase) decrypts the exact file.
   const snap = getAtlasAuthSnapshot();
   if (snap.signedIn && snap.accessToken) {
     try {
@@ -422,19 +422,42 @@ export async function syncMdcVaultFromCloud(): Promise<VaultSyncInspection> {
           "trashed = false and (name = '.yantra-vault' or name = 'yantra-vault.json' or name contains 'yantra-vault')"
         );
         const sRes = await fetch(
-          `https://www.googleapis.com/drive/v3/files?q=${q}&pageSize=5&orderBy=modifiedTime desc&fields=files(id,name)`,
+          `https://www.googleapis.com/drive/v3/files?q=${q}&pageSize=10&orderBy=modifiedTime desc&fields=files(id,name)`,
           { headers: { Authorization: `Bearer ${snap.accessToken}` } }
         );
         if (sRes.ok) {
           const sData = (await sRes.json()) as { files?: { id: string; name: string }[] };
           const vf = sData.files?.[0];
           if (vf) {
+            // Bind filename & fileId into VaultManager if setters exist
+            for (const setter of ['setVaultFileId', 'setCloudFileId', 'setFileId']) {
+              if (typeof vAny[setter] === 'function') {
+                (vAny[setter] as (id: string) => void)(vf.id);
+              }
+            }
+            for (const setter of ['setVaultFileName', 'setFileName']) {
+              if (typeof vAny[setter] === 'function') {
+                (vAny[setter] as (n: string) => void)(vf.name);
+              }
+            }
+            if ('vaultFileId' in vAny) vAny.vaultFileId = vf.id;
+            if ('vaultFileName' in vAny) vAny.vaultFileName = vf.name;
+
             const dl = await fetch(
               `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(vf.id)}?alt=media`,
               { headers: { Authorization: `Bearer ${snap.accessToken}` } }
             );
             if (dl.ok) {
               const rawText = await dl.text();
+              // Persist raw encrypted vault into standard SDK localStorage keys so VaultManager finds it locally
+              try {
+                window.localStorage.setItem('yantra_encrypted_vault', rawText);
+                window.localStorage.setItem('yantra_vault_encrypted', rawText);
+                window.localStorage.setItem('yantra_vault_file_id', vf.id);
+                window.localStorage.setItem('yantra_vault_file_name', vf.name);
+              } catch {
+                // Ignore storage quota errors
+              }
               for (const imp of ['importEncryptedVault', 'importVault', 'loadEncryptedVault', 'setEncryptedVault']) {
                 if (typeof vAny[imp] === 'function') {
                   await (vAny[imp] as (raw: string) => Promise<unknown>)(rawText);
@@ -444,7 +467,7 @@ export async function syncMdcVaultFromCloud(): Promise<VaultSyncInspection> {
               return {
                 cloudSynced: true,
                 hasVaultPayload: true,
-                detail: `Located ${vf.name} on Google Drive`
+                detail: `Bound ${vf.name} on Google Drive`
               };
             }
           }
