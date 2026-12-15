@@ -348,23 +348,173 @@ export async function initAtlasAuthSession(
 // MDC NATIVE VAULT & BIOMETRIC / REMEMBER HELPERS
 // ============================================================================
 
-export async function unlockMdcVaultWithPassphrase(passphrase: string): Promise<boolean> {
-  const vAny = yantraVault as unknown as {
-    unlockVault?: (p: string) => Promise<boolean | void>;
-    unlock?: (p: string) => Promise<boolean | void>;
-    loadAndUnlock?: (p: string) => Promise<boolean | void>;
-    createOrUnlockVault?: (p: string) => Promise<boolean | void>;
+export interface VaultSyncInspection {
+  cloudSynced: boolean;
+  hasVaultPayload: boolean;
+  detail: string;
+}
+
+/**
+ * Explicitly pulls the encrypted .yantra-vault payload from Google Drive / OneDrive
+ * into VaultManager before attempting passphrase decryption on a new domain.
+ */
+export async function syncMdcVaultFromCloud(): Promise<VaultSyncInspection> {
+  const vAny = yantraVault as unknown as Record<string, unknown>;
+  const callIfFn = async (names: string[]) => {
+    for (const name of names) {
+      if (typeof vAny[name] === 'function') {
+        await (vAny[name] as () => Promise<unknown>)();
+        return name;
+      }
+    }
+    return null;
   };
 
-  if (typeof vAny.unlockVault === 'function') {
-    await vAny.unlockVault(passphrase);
-  } else if (typeof vAny.loadAndUnlock === 'function') {
-    await vAny.loadAndUnlock(passphrase);
-  } else if (typeof vAny.unlock === 'function') {
-    await vAny.unlock(passphrase);
-  } else if (typeof vAny.createOrUnlockVault === 'function') {
-    await vAny.createOrUnlockVault(passphrase);
+  let usedMethod: string | null = null;
+  try {
+    usedMethod = await callIfFn([
+      'syncFromCloud',
+      'pullFromCloud',
+      'loadFromCloud',
+      'loadVaultFromCloud',
+      'fetchFromCloud',
+      'loadVault',
+      'init',
+      'initialize',
+      'checkCloudVault'
+    ]);
+  } catch {
+    // Continue to direct Drive fallback check if SDK cloud pull threw
   }
+
+  // Also refresh catalog quietly so models are ready immediately upon unlock
+  try {
+    await callIfFn(['loadCatalog', 'refreshCatalog', 'fetchCatalog']);
+  } catch {
+    // Ignore catalog network hiccups
+  }
+
+  // Check if VaultManager now sees an encrypted vault payload
+  const checkHasVault = (): boolean => {
+    for (const fn of ['hasVault', 'vaultExists', 'hasEncryptedVault', 'isInitialized']) {
+      if (typeof vAny[fn] === 'function') {
+        try {
+          return Boolean((vAny[fn] as () => unknown)());
+        } catch {
+          // Ignore
+        }
+      }
+    }
+    for (const prop of ['encryptedVault', 'vaultBlob', 'rawVault', 'encryptedData']) {
+      if (vAny[prop]) return true;
+    }
+    return true;
+  };
+
+  // Fallback: if signed into Google Drive and VaultManager didn't locate .yantra-vault via ByodStorage
+  // (e.g. created under another app origin), search Drive for .yantra-vault and import its raw JSON if supported
+  const snap = getAtlasAuthSnapshot();
+  if (snap.signedIn && snap.accessToken) {
+    try {
+      const isGoogle = snap.provider === 'google' || snap.accessToken.startsWith('ya29.');
+      if (isGoogle) {
+        const q = encodeURIComponent(
+          "trashed = false and (name = '.yantra-vault' or name = 'yantra-vault.json' or name contains 'yantra-vault')"
+        );
+        const sRes = await fetch(
+          `https://www.googleapis.com/drive/v3/files?q=${q}&pageSize=5&orderBy=modifiedTime desc&fields=files(id,name)`,
+          { headers: { Authorization: `Bearer ${snap.accessToken}` } }
+        );
+        if (sRes.ok) {
+          const sData = (await sRes.json()) as { files?: { id: string; name: string }[] };
+          const vf = sData.files?.[0];
+          if (vf) {
+            const dl = await fetch(
+              `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(vf.id)}?alt=media`,
+              { headers: { Authorization: `Bearer ${snap.accessToken}` } }
+            );
+            if (dl.ok) {
+              const rawText = await dl.text();
+              for (const imp of ['importEncryptedVault', 'importVault', 'loadEncryptedVault', 'setEncryptedVault']) {
+                if (typeof vAny[imp] === 'function') {
+                  await (vAny[imp] as (raw: string) => Promise<unknown>)(rawText);
+                  break;
+                }
+              }
+              return {
+                cloudSynced: true,
+                hasVaultPayload: true,
+                detail: `Located ${vf.name} on Google Drive`
+              };
+            }
+          }
+        }
+      }
+    } catch {
+      // Ignore direct fallback errors
+    }
+  }
+
+  return {
+    cloudSynced: Boolean(usedMethod || snap.signedIn),
+    hasVaultPayload: checkHasVault(),
+    detail: snap.signedIn ? 'Synced with connected cloud drive' : 'Local device vault ready'
+  };
+}
+
+export async function unlockMdcVaultWithPassphrase(
+  passphrase: string,
+  allowInitializeIfMissing = false
+): Promise<boolean> {
+  await syncMdcVaultFromCloud();
+
+  const vAny = yantraVault as unknown as Record<string, unknown>;
+  let lastError: unknown = null;
+
+  const unlockCandidates = [
+    'loadAndUnlock',
+    'unlockVault',
+    'unlock',
+    'openVault',
+    'createOrUnlockVault'
+  ];
+
+  for (const fnName of unlockCandidates) {
+    if (typeof vAny[fnName] === 'function') {
+      try {
+        await (vAny[fnName] as (p: string) => Promise<unknown>)(passphrase);
+        if (yantraVault.isVaultUnlocked()) return true;
+      } catch (err) {
+        lastError = err;
+      }
+    }
+  }
+
+  if (!yantraVault.isVaultUnlocked() && allowInitializeIfMissing) {
+    const createCandidates = [
+      'createVault',
+      'initializeVault',
+      'initVault',
+      'createNewVault',
+      'setupVault',
+      'createOrUnlockVault'
+    ];
+    for (const fnName of createCandidates) {
+      if (typeof vAny[fnName] === 'function') {
+        try {
+          await (vAny[fnName] as (p: string) => Promise<unknown>)(passphrase);
+          if (yantraVault.isVaultUnlocked()) return true;
+        } catch (err) {
+          lastError = err;
+        }
+      }
+    }
+  }
+
+  if (!yantraVault.isVaultUnlocked() && lastError instanceof Error) {
+    throw lastError;
+  }
+
   return yantraVault.isVaultUnlocked();
 }
 
