@@ -116,7 +116,7 @@ export const WalletPopover: React.FC<WalletPopoverProps> = ({
             ? 'bg-slate-800/90 hover:bg-slate-800 border-slate-700 text-slate-100'
             : 'bg-slate-50 hover:bg-slate-100 border-slate-300 text-[#002870]'
         }`}
-        title="Yantra Credit Passbook & Provider Wallets"
+        title="ATLAS AI Credit Passbook & Provider Balances"
       >
         <Wallet className="w-3.5 h-3.5 text-[#FF5539]" />
         <span>WALLET</span>
@@ -141,7 +141,7 @@ export const WalletPopover: React.FC<WalletPopoverProps> = ({
                 Credit Passbook
               </div>
               <div className="text-[10px] text-slate-400 truncate">
-                {unlocked ? 'Synced via .yantra-vault' : 'Vault locked'}
+                {unlocked ? 'Encrypted cloud sync active' : 'Vault locked'}
               </div>
             </div>
 
@@ -165,7 +165,7 @@ export const WalletPopover: React.FC<WalletPopoverProps> = ({
             <div className="p-4 text-center space-y-2.5">
               <ShieldAlert className="w-6 h-6 text-amber-500 mx-auto" />
               <div className="text-xs font-semibold">
-                Unlock your Yantra Key Vault to view provider balances and run telemetry.
+                Unlock your API Key Vault to view provider balances and run telemetry.
               </div>
               {onOpenVault && (
                 <button
@@ -256,7 +256,7 @@ export const WalletPopover: React.FC<WalletPopoverProps> = ({
                     }}
                     className="text-[11px] font-bold text-[#1C38F5] hover:underline"
                   >
-                    Yantra Kosh
+                    AI Models
                   </button>
                 )}
                 {onOpenVault && (
@@ -268,7 +268,7 @@ export const WalletPopover: React.FC<WalletPopoverProps> = ({
                     }}
                     className="text-[11px] font-bold text-[#FF5539] hover:underline ml-auto"
                   >
-                    Manage Vault
+                    API Vault
                   </button>
                 )}
               </div>
