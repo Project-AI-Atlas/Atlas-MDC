@@ -13,8 +13,12 @@ export interface CorporateCanvasPalette {
   swatch: string;
   shellBg: string;
   railBg: string;
+  railHex: string;
+  railTextHex: string;
+  railBorderHex: string;
   headerBg: string;
   headerBorder: string;
+  bottomBarBg: string;
   surfaceBg: string;
   surfaceHex: string;
   surfaceMutedHex: string;
@@ -25,18 +29,23 @@ export interface CorporateCanvasPalette {
   accentHex: string;
   navyHex: string;
   isDark: boolean;
+  isRailLight?: boolean;
 }
 
 export const CORPORATE_CANVAS_PALETTES: Record<CorporateCanvasId, CorporateCanvasPalette> = {
   executive_white: {
     id: 'executive_white',
     label: 'Executive White',
-    description: 'Clean white canvas with deep navy & brand orange',
-    swatch: '#F4F6FA',
+    description: 'Clean white canvas with deep corporate navy & brand orange',
+    swatch: '#002870',
     shellBg: 'bg-[#F4F6FA] text-slate-900',
-    railBg: 'bg-[#001F54] text-white border-slate-800',
+    railBg: 'bg-[#001F54] text-white border-[#00153A]',
+    railHex: '#001F54',
+    railTextHex: '#F8FAFC',
+    railBorderHex: '#0A2E6E',
     headerBg: 'bg-white/95 text-slate-900',
     headerBorder: 'border-slate-200',
+    bottomBarBg: 'bg-white/95 border-slate-200 text-slate-800',
     surfaceBg: 'bg-white',
     surfaceHex: '#FFFFFF',
     surfaceMutedHex: '#F8FAFC',
@@ -46,67 +55,83 @@ export const CORPORATE_CANVAS_PALETTES: Record<CorporateCanvasId, CorporateCanva
     textMuted: 'text-slate-500',
     accentHex: ATLAS_BRAND_COLORS.brandOrange,
     navyHex: ATLAS_BRAND_COLORS.deepNavy,
-    isDark: false
+    isDark: false,
+    isRailLight: false
   },
   slate_blueprint: {
     id: 'slate_blueprint',
     label: 'Slate Blueprint',
-    description: 'Architectural slate & cobalt blue for CAD & MEP review',
+    description: 'Cool architectural blueprint slate & electric cobalt',
     swatch: '#1C38F5',
-    shellBg: 'bg-[#E6EDF6] text-slate-900',
-    railBg: 'bg-[#0F172A] text-white border-slate-800',
-    headerBg: 'bg-[#F1F5F9]/95 text-slate-900',
-    headerBorder: 'border-slate-300',
-    surfaceBg: 'bg-[#F8FAFC]',
-    surfaceHex: '#F8FAFC',
-    surfaceMutedHex: '#E2E8F0',
-    borderHex: '#CBD5E1',
+    shellBg: 'bg-[#E6EEF8] text-slate-900',
+    railBg: 'bg-[#162B4D] text-slate-100 border-[#223D6B]',
+    railHex: '#162B4D',
+    railTextHex: '#F1F5F9',
+    railBorderHex: '#254275',
+    headerBg: 'bg-[#F2F6FC]/95 text-slate-900',
+    headerBorder: 'border-[#CBD8EA]',
+    bottomBarBg: 'bg-[#F2F6FC]/95 border-[#CBD8EA] text-slate-800',
+    surfaceBg: 'bg-[#F9FBFF]',
+    surfaceHex: '#F9FBFF',
+    surfaceMutedHex: '#E8EFFA',
+    borderHex: '#C8D6EB',
     textPrimary: 'text-slate-900',
     textPrimaryHex: '#0F172A',
     textMuted: 'text-slate-600',
     accentHex: ATLAS_BRAND_COLORS.electricBlue,
-    navyHex: '#1E293B',
-    isDark: false
+    navyHex: '#162B4D',
+    isDark: false,
+    isRailLight: false
   },
   boardroom_dark: {
     id: 'boardroom_dark',
     label: 'Boardroom Dark',
-    description: 'Full low-glare dark palette for 3D studio & demos',
+    description: 'Low-glare obsidian chrome for 3D & CAD review',
     swatch: '#0F172A',
     shellBg: 'bg-[#0B1220] text-slate-100',
-    railBg: 'bg-[#060B14] text-slate-100 border-slate-800',
+    railBg: 'bg-[#070D18] text-slate-100 border-slate-800',
+    railHex: '#070D18',
+    railTextHex: '#F1F5F9',
+    railBorderHex: '#1E293B',
     headerBg: 'bg-[#0F172A]/95 text-slate-100',
     headerBorder: 'border-slate-800',
+    bottomBarBg: 'bg-[#0F172A]/95 border-slate-800 text-slate-100',
     surfaceBg: 'bg-[#111C31]',
     surfaceHex: '#111C31',
-    surfaceMutedHex: '#1E293B',
-    borderHex: '#334155',
+    surfaceMutedHex: '#1B2842',
+    borderHex: '#2D3E5E',
     textPrimary: 'text-slate-100',
     textPrimaryHex: '#F1F5F9',
     textMuted: 'text-slate-400',
     accentHex: ATLAS_BRAND_COLORS.brandOrange,
-    navyHex: '#1D4ED8',
-    isDark: true
+    navyHex: '#2563EB',
+    isDark: true,
+    isRailLight: false
   },
   warm_stone: {
     id: 'warm_stone',
     label: 'Warm Stone',
-    description: 'Warm sand paper tone with terracotta & charcoal accents',
-    swatch: '#D97706',
-    shellBg: 'bg-[#F3EFE6] text-stone-900',
-    railBg: 'bg-[#1F242D] text-stone-100 border-stone-800',
+    description: 'Warm sand canvas with shaded stone rail & terracotta accents',
+    swatch: '#C2410C',
+    shellBg: 'bg-[#F5F0E6] text-stone-900',
+    railBg: 'bg-[#E5DEC9] text-stone-900 border-[#D2C8AE]',
+    railHex: '#E5DEC9',
+    railTextHex: '#1C1917',
+    railBorderHex: '#CFC4A8',
     headerBg: 'bg-[#FAF7F0]/95 text-stone-900',
-    headerBorder: 'border-stone-300',
-    surfaceBg: 'bg-[#FFFDF9]',
-    surfaceHex: '#FFFDF9',
-    surfaceMutedHex: '#F5EFE4',
-    borderHex: '#DDD6C7',
+    headerBorder: 'border-[#DDD5C3]',
+    bottomBarBg: 'bg-[#FAF7F0]/95 border-[#DDD5C3] text-stone-900',
+    surfaceBg: 'bg-[#FFFDF8]',
+    surfaceHex: '#FFFDF8',
+    surfaceMutedHex: '#EFE9DC',
+    borderHex: '#DCD3C0',
     textPrimary: 'text-stone-900',
     textPrimaryHex: '#1C1917',
     textMuted: 'text-stone-600',
     accentHex: '#C2410C',
-    navyHex: '#292524',
-    isDark: false
+    navyHex: '#44403C',
+    isDark: false,
+    isRailLight: true
   }
 };
 
@@ -114,15 +139,15 @@ export const CORPORATE_CANVAS_LIST: CorporateCanvasPalette[] = Object.values(
   CORPORATE_CANVAS_PALETTES
 );
 
-const CANVAS_STORAGE_KEY = 'atlas_mdc_canvas_palette_v1';
-const STYLE_ELEMENT_ID = 'atlas-corporate-palette-runtime';
+const CANVAS_STORAGE_KEY = 'mdc_canvas_palette_v2';
+const STYLE_ELEMENT_ID = 'mdc-corporate-palette-runtime';
 
 export function loadSavedCanvasId(): CorporateCanvasId {
   try {
     const raw = window.localStorage.getItem(CANVAS_STORAGE_KEY) as CorporateCanvasId | null;
     if (raw && raw in CORPORATE_CANVAS_PALETTES) return raw;
   } catch {
-    // Ignore storage errors in restricted contexts
+    // Ignore storage errors
   }
   return 'executive_white';
 }
@@ -135,17 +160,14 @@ export function saveCanvasId(id: CorporateCanvasId): void {
   }
 }
 
-/**
- * Applies the selected corporate palette across the ENTIRE app (cards, primary buttons,
- * accent colors, borders, and dark-mode surfaces) via CSS custom properties & runtime overrides.
- */
 export function applyCorporatePaletteToDocument(id: CorporateCanvasId): void {
   if (typeof document === 'undefined') return;
   const pal = CORPORATE_CANVAS_PALETTES[id] || CORPORATE_CANVAS_PALETTES.executive_white;
   const root = document.documentElement;
-  root.dataset.atlasTheme = pal.id;
+  root.dataset.mdcTheme = pal.id;
   root.style.setProperty('--atlas-accent', pal.accentHex);
   root.style.setProperty('--atlas-navy', pal.navyHex);
+  root.style.setProperty('--atlas-rail', pal.railHex);
   root.style.setProperty('--atlas-surface', pal.surfaceHex);
   root.style.setProperty('--atlas-surface-muted', pal.surfaceMutedHex);
   root.style.setProperty('--atlas-border', pal.borderHex);
@@ -163,6 +185,11 @@ export function applyCorporatePaletteToDocument(id: CorporateCanvasId): void {
     .navy-text { color: ${pal.isDark ? '#E2E8F0' : pal.navyHex} !important; }
     .coral-bg { background-color: ${pal.accentHex} !important; }
     .coral-text { color: ${pal.accentHex} !important; }
+    .mdc-rail-surface {
+      background-color: ${pal.railHex} !important;
+      color: ${pal.railTextHex} !important;
+      border-color: ${pal.railBorderHex} !important;
+    }
     ${
       pal.id !== 'executive_white'
         ? `
