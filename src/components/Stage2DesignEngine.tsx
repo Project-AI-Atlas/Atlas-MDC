@@ -1,16 +1,20 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Box,
-  Building2,
   CheckCircle2,
   Cpu,
+  Flame,
   HardHat,
   KeyRound,
+  Scale,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
-  X
+  Tag,
+  Thermometer,
+  X,
+  Zap
 } from 'lucide-react';
 import { formatMoney } from '../engine/engineeringEngine';
 import {
@@ -53,6 +57,33 @@ interface Stage2DesignEngineProps {
   onProceedToOutputs: () => void;
 }
 
+type SmeId =
+  | 'thermal'
+  | 'power'
+  | 'container'
+  | 'structural'
+  | 'uptime'
+  | 'safety'
+  | 'oem';
+
+interface SmeFinding {
+  severity: 'red' | 'amber' | 'ok';
+  title: string;
+  rationale: string;
+  fixLabel?: string;
+  fixPatch?: Partial<ProjectDeal>;
+}
+
+interface SmeChair {
+  id: SmeId;
+  shortName: string;
+  roleTitle: string;
+  inspectorTab: DesignSubTab;
+  headlineMetric: string;
+  walkthrough: string;
+  findings: SmeFinding[];
+}
+
 export const Stage2DesignEngine: React.FC<Stage2DesignEngineProps> = ({
   project,
   eng,
@@ -71,467 +102,608 @@ export const Stage2DesignEngine: React.FC<Stage2DesignEngineProps> = ({
   onApplyTheme,
   onProceedToOutputs
 }) => {
+  const [activeSme, setActiveSme] = useState<SmeId>('thermal');
+  const [signedOff, setSignedOff] = useState<Record<SmeId, boolean>>({
+    thermal: false,
+    power: false,
+    container: false,
+    structural: false,
+    uptime: false,
+    safety: false,
+    oem: false
+  });
   const [drawerSubTab, setDrawerSubTab] = useState<DesignSubTab | null>(null);
   const [aiPrompt, setAiPrompt] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
-  const [aiDeltaNote, setAiDeltaNote] = useState('');
+  const [aiResponse, setAiResponse] = useState('');
   const [routingGoal, setRoutingGoal] = useState<RoutingGoal>(() => loadAtlasRoutingGoal());
 
-  const totalPreTax = Math.max(1, eng.totals.sellingPreTax);
-  const sumCategoryCapex = (keywords: string[]) =>
-    eng.bomItems
-      .filter(it =>
-        keywords.some(
-          kw =>
-            it.category.toLowerCase().includes(kw) ||
-            it.label.toLowerCase().includes(kw)
-        )
-      )
-      .reduce((acc, it) => acc + it.sellingPreTax, 0);
+  const smeBoard: SmeChair[] = useMemo(() => {
+    const mw = (eng.totalDesignContKw / 1000).toFixed(2);
+    const maxPodTonnes = eng.pods.length
+      ? Math.max(...eng.pods.map(p => p.grossRiggingKg / 1000))
+      : 0;
+    const isNarrowIso =
+      project.shellArchitecture === 'Container' && project.containerWidthMm < 3000;
+    const hasHighDensityDlc = eng.dlcRacks.some(r => r.peakKw >= 80);
+    const isHighAltitude = project.elevationM >= 1000;
 
-  const enclosureCapex = sumCategoryCapex(['container', 'shell', 'floor', 'hall', 'containment']);
-  const civilCapex = sumCategoryCapex(['civil', 'plinth', 'foundation', 'pile', 'canopy']);
-  const mepCapex = Math.max(0, totalPreTax - enclosureCapex - civilCapex);
+    // 1. THERMAL & HYDRAULICS PRINCIPAL
+    const thermalFindings: SmeFinding[] = [];
+    if (eng.hasDlcRacks && !project.upsBacksUpCooling) {
+      thermalFindings.push({
+        severity: 'red',
+        title: 'Thermal Ride-Through Trap (6–9s GPU Boil-Out Risk)',
+        rationale:
+          'High-density DLC cold-plates will trip GPUs in under 10 seconds during a 25s DG start sequence if secondary coolant pumps & CDUs are not backed by UPS.',
+        fixLabel: 'Back Cooling Pumps/CDUs on UPS',
+        fixPatch: { upsBacksUpCooling: true }
+      });
+    }
+    if (eng.inletTempViolation) {
+      thermalFindings.push({
+        severity: 'red',
+        title: `Inlet Temp Violation (> ${eng.governingMaxInletTempC}°C Ceiling)`,
+        rationale: `Target supply (${eng.effectiveSupplyTempC}°C) exceeds your governing DLC rack maximum inlet (${eng.governingMaxInletTempC}°C).`,
+        fixLabel: `Clamp Supply to ${eng.governingMaxInletTempC}°C`,
+        fixPatch: { targetSupplyTempC: eng.governingMaxInletTempC }
+      });
+    }
+    if (thermalFindings.length === 0) {
+      thermalFindings.push({
+        severity: 'ok',
+        title: `Hydraulics & Psychrometrics Verified (PUE ${eng.pueAnnualized})`,
+        rationale: `${eng.freeCoolMonths}m Free-Cool + ${eng.adiabaticMonths}m Adiabatic + ${eng.trimChillerMonths}m Chiller Assist • Flow ${Math.round(eng.totalFlowLpm).toLocaleString()} LPM @ ${eng.pumpDesignHeadBar} bar TDH.`
+      });
+    }
+
+    // 2. POWER SYSTEMS PRINCIPAL (HV / MV / LV, Switchgear, UPS & DG)
+    const powerFindings: SmeFinding[] = [];
+    if (isHighAltitude && eng.dgDerateFactor < 0.95) {
+      powerFindings.push({
+        severity: 'amber',
+        title: `Altitude DG Derating Active (${project.elevationM}m → ${eng.dgDerateFactor}×)`,
+        rationale: `At ${project.elevationM}m elevation, CPCB IV+ turbochargers derate to ${Math.round(eng.effectiveDgKva)} kVA effective per unit. Engine auto-scaled to ${eng.dgUnitsCount}× ${eng.selDg.ratedCapacity} kVA DGs.`
+      });
+    }
+    if (eng.totalDesignContKw >= 8000) {
+      powerFindings.push({
+        severity: 'amber',
+        title: 'LV Short-Circuit Fault Level Check (≥ 65 kA Form-4B)',
+        rationale: `At ${mw} MW with ${eng.transformerUnits}× ${eng.selTrafo.ratedCapacity} kVA K-13 transformers, ensure Form-4B LV switchgear & Dual A/B busways are rated 65 kA (1s) with bus-coupler interlocking.`
+      });
+    }
+    if (project.batteryChemistry === 'VRLA' && eng.totalDesignContKw >= 5000) {
+      powerFindings.push({
+        severity: 'amber',
+        title: 'VRLA Footprint & Weight Penalty vs. LFP',
+        rationale: `VRLA at ${project.batteryRuntimeMin}m requires heavier battery rooms and 3–4 yr replacement cycles. Switching to LFP cuts weight by ~60%.`,
+        fixLabel: 'Switch to LFP Batteries',
+        fixPatch: { batteryChemistry: 'LFP' }
+      });
+    }
+    if (powerFindings.length === 0) {
+      powerFindings.push({
+        severity: 'ok',
+        title: `HV/LV Power Train Balanced (${project.uptimeTier})`,
+        rationale: `Trafo ${eng.trafoCalc.activeN}+${eng.trafoCalc.redundantR} • ${project.batteryChemistry} UPS ${eng.upsCalc.activeN}+${eng.upsCalc.redundantR} (${project.batteryRuntimeMin}m) • DG ${eng.dgCalc.activeN}+${eng.dgCalc.redundantR} (${project.dgAutonomyHours}h HSD).`
+      });
+    }
+
+    // 3. CONTAINER & WHITE-SPACE ARCHITECT
+    const containerFindings: SmeFinding[] = [];
+    if (isNarrowIso && hasHighDensityDlc) {
+      containerFindings.push({
+        severity: 'red',
+        title: 'Aisle Clearance Trap in 2.44m Standard ISO Width',
+        rationale:
+          '1,200mm deep DLC racks + rear liquid manifolds inside a 2.44m wide ISO shell leave <750mm front aisle — server lifts cannot maneuver. Step up to a 3.6m–4.0m Custom Wide-Body shell.',
+        fixLabel: 'Upgrade to Custom 3.8m Wide-Body',
+        fixPatch: { containerLengthMode: 'CustomOptimum', containerWidthMm: 3800 }
+      });
+    }
+    if (containerFindings.length === 0) {
+      containerFindings.push({
+        severity: 'ok',
+        title: `White-Space Ergonomics & Cutouts Verified`,
+        rationale: `${eng.pods.length} ${
+          project.shellArchitecture === 'BnM_Hall' ? 'Hall Bays' : 'Pods'
+        } • ${eng.totalItWhiteSpaceSqm} m² White-Space • ${eng.whiteSpace.internalCduCount} internal CDUs & ${eng.whiteSpace.mandatoryPacCount} room PACs.`
+      });
+    }
+
+    // 4. CIVIL, STRUCTURAL & RIGGING SPECIALIST
+    const structuralFindings: SmeFinding[] = [];
+    if (eng.raisedFloor.enabled && eng.raisedFloor.exceedsTilePointLoad && !project.raisedFloorSubFrameForHeavyRacks) {
+      structuralFindings.push({
+        severity: 'red',
+        title: 'Raised-Floor Point-Load Punch-Through Risk',
+        rationale: `Max rack foot load (${eng.raisedFloor.maxRackPointLoadKn} kN) exceeds tile rating (${eng.raisedFloor.tilePointLoadKn} kN) in ${project.seismicZone}. Direct-to-slab structural steel sub-frames are mandatory.`,
+        fixLabel: 'Add Direct-to-Slab Heavy Sub-Frames',
+        fixPatch: { raisedFloorSubFrameForHeavyRacks: true }
+      });
+    }
+    if (maxPodTonnes > 28) {
+      structuralFindings.push({
+        severity: 'amber',
+        title: `Heavy-Lift Rigging Alert (${maxPodTonnes.toFixed(1)}T Gross Pod)`,
+        rationale: `Requires ${eng.logistics.craneTonnage}T mobile crane with steel outrigger spreader mats (${eng.logistics.outriggerGroundKpa} kPa) and ≥${eng.logistics.minTurningRadiusM}m approach turning radius.`
+      });
+    }
+    if (structuralFindings.length === 0) {
+      structuralFindings.push({
+        severity: 'ok',
+        title: `Foundation & Plinth Verified (FoS ${eng.civil.bearingSafetyFactor}×)`,
+        rationale: `${eng.civil.foundationType} • +${eng.civil.floodPlinthMm}mm flood lift • Floor UDL ${eng.civil.floorPressureKpa} kPa • IS 1893 ${project.seismicZone}.`
+      });
+    }
+
+    // 5. UPTIME / TIER & STATUTORY AUDITOR
+    const uptimeFindings: SmeFinding[] = [];
+    if (eng.unwaivedFailCount > 0) {
+      uptimeFindings.push({
+        severity: 'red',
+        title: `${eng.unwaivedFailCount} Unwaived Statutory / Tier Alert(s)`,
+        rationale:
+          'Open the Validation Gate inspector to either remediate the failing check or log a formal Principal Waiver.',
+      });
+    } else {
+      uptimeFindings.push({
+        severity: 'ok',
+        title: `${project.uptimeTier} & Statutory Gate Clear`,
+        rationale: `Boundary noise ${eng.boundaryNoiseDba} dBA • ${eng.waivedCount} formal waiver(s) logged • PESO HSD & NBC fire-lane checks passed.`
+      });
+    }
+
+    // 6. BMS, FIRE, SAFETY & SECURITY SPECIALIST
+    const safetyFindings: SmeFinding[] = [];
+    if (eng.hasDlcRacks && !project.includeLeakRope) {
+      safetyFindings.push({
+        severity: 'red',
+        title: 'Missing Sub-Floor Liquid Leak Detection',
+        rationale:
+          'DLC pods carry pressurized PG25 coolant beneath/behind racks; zoned leak-detection rope tied to BMS solenoid shutoff is mandatory.',
+        fixLabel: 'Enable Zoned Leak Rope',
+        fixPatch: { includeLeakRope: true }
+      });
+    }
+    if (!project.includeVesdaFire) {
+      safetyFindings.push({
+        severity: 'amber',
+        title: 'VESDA-E + Novec 1230 Suppression Disabled',
+        rationale: 'High-value AI GPU clusters require early smoke aspiration + clean-agent suppression.',
+        fixLabel: 'Enable VESDA + Novec 1230',
+        fixPatch: { includeVesdaFire: true }
+      });
+    }
+    if (safetyFindings.length === 0) {
+      safetyFindings.push({
+        severity: 'ok',
+        title: 'ELV, Fire Suppression & DCIM Complete',
+        rationale: `Novec 1230 (${eng.novecGasKg} kg), VESDA-E aspiration, BMS/DCIM telemetry, and leak-detection zones active.`
+      });
+    }
+
+    // 7. OEM & VALUE-ENGINEERING COMMERCIAL SPECIALIST
+    const oemFindings: SmeFinding[] = [];
+    if (eng.dealPlaceholders.length > 0) {
+      oemFindings.push({
+        severity: 'amber',
+        title: `${eng.dealPlaceholders.length} Subsystem(s) Using [PLACEHOLDER] ROM Pricing`,
+        rationale:
+          'Qualify these subsystems in Supply Chain Intel or export the Partner RFQ sheet to replace ROM estimates with firm OEM quotes.'
+      });
+    }
+    if (eng.mii.overallMiiPct < 50) {
+      oemFindings.push({
+        severity: 'amber',
+        title: `MII Content Below Class-I Threshold (${eng.mii.overallMiiPct}%)`,
+        rationale:
+          'Government/PSU tenders require ≥50% Make-in-India Class-I content. Swap imported chillers/switchgear to India Tier-1 OEMs.'
+      });
+    }
+    oemFindings.push({
+      severity: 'ok',
+      title: `Commercial Baseline: ${formatMoney(eng.totals.sellingPreTax, project.currency, standards)} (${eng.mii.overallMiiPct}% MII)`,
+      rationale: `Matched ${eng.bomItems.length} BOQ lines across ${eng.selTrafo.make}, ${eng.selUps.make}, ${eng.selDg.make}, and ${eng.selCooler.make}. Margin ${project.marginPct}% • Contingency ${project.contingencyPct}%.`
+    });
+
+    return [
+      {
+        id: 'thermal',
+        shortName: '1. Thermal',
+        roleTitle: 'Thermal & Hydraulics Principal',
+        inspectorTab: 'mep_bom',
+        headlineMetric: `PUE ${eng.pueAnnualized} • ${eng.freeCoolMonths}m Free-Cool`,
+        walkthrough: `Based on ${project.cityQuery.split(',')[0]}'s peak ${project.peakDryBulb}°C DB / ${project.peakWetBulb}°C WB and your governing DLC inlet ceiling of ${eng.governingMaxInletTempC}°C, I sized ${eng.adiabaticUnits}× ${eng.selCooler.ratedCapacity}kW coolers, ${eng.pumpSkidsCount} VFD pump skids (${Math.round(eng.totalFlowLpm).toLocaleString()} LPM), and ${project.airCoolingType} air-side cooling for your ${eng.acRacks.length} AC racks.`,
+        findings: thermalFindings
+      },
+      {
+        id: 'power',
+        shortName: '2. Power',
+        roleTitle: 'Power Systems Principal (HV/MV/LV, UPS & DG)',
+        inspectorTab: 'mep_bom',
+        headlineMetric: `${eng.transformerUnits}T / ${eng.upsContainersCount}U / ${eng.dgUnitsCount}DG`,
+        walkthrough: `For ${mw} MW continuous IT load under ${project.uptimeTier}, I engineered ${eng.transformerUnits}× ${eng.selTrafo.ratedCapacity}kVA K-13 dry-type transformers, ${eng.upsContainersCount}× ${eng.selUps.ratedCapacity}kVA ${project.batteryChemistry} UPS modules (${project.batteryRuntimeMin}m runtime), and ${eng.dgUnitsCount}× ${eng.selDg.ratedCapacity}kVA CPCB IV+ DGs (${eng.dgDerateFactor}× altitude derate).`,
+        findings: powerFindings
+      },
+      {
+        id: 'container',
+        shortName: '3. Container',
+        roleTitle: 'Container & White-Space Architect',
+        inspectorTab: 'container_ws',
+        headlineMetric: `${eng.pods.length} Pods • ${eng.totalItWhiteSpaceSqm} m²`,
+        walkthrough: `I arranged your ${eng.dlcRacks.length} DLC + ${eng.acRacks.length} AC racks across ${eng.pods.length} ${
+          project.shellArchitecture === 'BnM_Hall' ? 'BnM Hall Bays' : `${project.containerLengthMode} Corten-A Pods`
+        } (${(project.containerWidthMm / 1000).toFixed(1)}m W), embedding ${eng.whiteSpace.internalCduCount} internal CDUs and ${eng.whiteSpace.mandatoryPacCount} room PACs with overhead A/B busway & sub-floor manifold cutouts.`,
+        findings: containerFindings
+      },
+      {
+        id: 'structural',
+        shortName: '4. Structural',
+        roleTitle: 'Civil, Structural & Rigging Specialist',
+        inspectorTab: 'civil_plinth',
+        headlineMetric: `${maxPodTonnes.toFixed(1)}T Pod • FoS ${eng.civil.bearingSafetyFactor}×`,
+        walkthrough: `Factoring wet rack weights + ancillary racks + internal CDU/PAC tare, peak pod mass reaches ${maxPodTonnes.toFixed(1)}T (${eng.civil.floorPressureKpa} kPa). For IS 1893 ${project.seismicZone} and SBC ${eng.civil.sbc} kN/m², I specified ${eng.civil.foundationType} with +${eng.civil.floodPlinthMm}mm flood plinth.`,
+        findings: structuralFindings
+      },
+      {
+        id: 'uptime',
+        shortName: '5. Uptime/Tier',
+        roleTitle: 'Uptime / Tier & Statutory Auditor',
+        inspectorTab: 'validation',
+        headlineMetric:
+          eng.unwaivedFailCount === 0 ? `${project.uptimeTier} Clear` : `${eng.unwaivedFailCount} Alerts`,
+        walkthrough: `Auditing concurrent maintainability, N+R topology, NBC fire-lane setbacks, and PESO HSD storage rules against ${project.uptimeTier}. Any intentional client deviation can be formally waived inside the Audit Gate.`,
+        findings: uptimeFindings
+      },
+      {
+        id: 'safety',
+        shortName: '6. BMS/Safety',
+        roleTitle: 'BMS, Fire, Safety & Security Specialist',
+        inspectorTab: 'mep_bom',
+        headlineMetric: `Novec ${eng.novecGasKg}kg • BMS`,
+        walkthrough: `Sized Novec 1230 clean-agent gas suppression (${eng.novecGasKg} kg total), VESDA-E aspiration, sub-floor PG25 leak-detection rope, and DCIM/BMS telemetry points for turnkey Tier-compliant operations.`,
+        findings: safetyFindings
+      },
+      {
+        id: 'oem',
+        shortName: '7. OEM/Price',
+        roleTitle: 'OEM & Value-Engineering Commercial Specialist',
+        inspectorTab: 'mep_bom',
+        headlineMetric: `${eng.mii.overallMiiPct}% MII • ${eng.bomItems.length} SKUs`,
+        walkthrough: `Matched every engineering block to verified India Tier-1/Tier-2 OEMs (${eng.selTrafo.make}, ${eng.selUps.make}, ${eng.selDg.make}, ${eng.selCooler.make}). Use the prompt below to test OEM swaps, margin tuning, or lean Cost/MW optimization.`,
+        findings: oemFindings
+      }
+    ];
+  }, [project, eng, standards]);
+
+  const currentChair = smeBoard.find(s => s.id === activeSme) || smeBoard[0];
+
+  const getChairStatus = (chair: SmeChair): 'red' | 'amber' | 'signed' | 'ready' => {
+    if (chair.findings.some(f => f.severity === 'red')) return 'red';
+    if (signedOff[chair.id]) return 'signed';
+    if (chair.findings.some(f => f.severity === 'amber')) return 'amber';
+    return 'ready';
+  };
+
+  const getChairIcon = (id: SmeId) => {
+    switch (id) {
+      case 'thermal':
+        return Thermometer;
+      case 'power':
+        return Zap;
+      case 'container':
+        return Box;
+      case 'structural':
+        return HardHat;
+      case 'uptime':
+        return ShieldCheck;
+      case 'safety':
+        return Flame;
+      case 'oem':
+        return Tag;
+    }
+  };
+
+  const handleAskSme = async (preset?: string) => {
+    const q = (preset ?? aiPrompt).trim();
+    if (!q) return;
+    setAiBusy(true);
+    setAiResponse('');
+
+    const low = q.toLowerCase();
+    const patch: Partial<ProjectDeal> = {};
+    if (low.includes('ups') && low.includes('cool')) patch.upsBacksUpCooling = true;
+    if (low.includes('lfp')) patch.batteryChemistry = 'LFP';
+    if (low.includes('zero water') || low.includes('dry')) patch.waterAvailability = 'Zero';
+    if (low.includes('wide') || low.includes('3.8')) {
+      patch.containerLengthMode = 'CustomOptimum';
+      patch.containerWidthMm = 3800;
+    }
+    if (low.includes('sub-frame') || low.includes('subframe')) {
+      patch.raisedFloorSubFrameForHeavyRacks = true;
+    }
+    if (low.includes('tier iv') || low.includes('2n')) patch.uptimeTier = 'Tier IV';
+    if (Object.keys(patch).length > 0) onUpdateProject(patch);
+
+    try {
+      if (yantraVault.isVaultUnlocked()) {
+        const res = await runAtlasCaaSCompletion({
+          capability: `sme_${currentChair.id}`,
+          goal: routingGoal,
+          systemPrompt: `You are the ${currentChair.roleTitle} on the MDC Studio Design Review Board. Give a sharp, practical 3-sentence engineering critique or recommendation grounded in the exact project numbers.`,
+          userPrompt: `Project: ${project.name}, ${project.cityQuery} (${project.seismicZone}, ${project.elevationM}m), ${(eng.totalDesignContKw / 1000).toFixed(2)} MW, PUE ${eng.pueAnnualized}, Tier ${project.uptimeTier}. Current Chair Summary: ${currentChair.walkthrough}. User question: "${q}"`
+        });
+        setAiResponse(res.text.trim());
+      } else {
+        setAiResponse(
+          Object.keys(patch).length > 0
+            ? `✓ Applied deterministic update for ${currentChair.roleTitle}. Unlock your API Key Vault for deep AI trade-off commentary.`
+            : `Unlock your API Key Vault to converse live with the ${currentChair.roleTitle}, or use the 1-tap remediation buttons above.`
+        );
+      }
+    } catch (err) {
+      setAiResponse(err instanceof Error ? err.message : 'SME consultation failed.');
+    } finally {
+      setAiPrompt('');
+      setAiBusy(false);
+    }
+  };
 
   const openInspector = (tab: DesignSubTab) => {
     onChangeSubTab(tab);
     setDrawerSubTab(tab);
   };
 
-  const handleFineTunePrompt = async (presetText?: string) => {
-    const prompt = (presetText ?? aiPrompt).trim();
-    if (!prompt) return;
-    setAiBusy(true);
-    setAiDeltaNote('');
-
-    const beforeCapex = eng.totals.sellingPreTax;
-    const beforePue = eng.pueAnnualized;
-    const low = prompt.toLowerCase();
-    const patch: Partial<ProjectDeal> = {};
-    const applied: string[] = [];
-
-    // Instant deterministic engineering levers
-    if (low.includes('cost/mw') || low.includes('optimize cost') || low.includes('lean')) {
-      patch.includeLogisticsRigging = false;
-      patch.includeTelecomMmr = false;
-      patch.raisedFloorEnabled = false;
-      patch.futureGrowthReservePct = 10;
-      applied.push('Slab-on-grade, 10% growth reserve & trimmed optional rental scope');
-    }
-    if (low.includes('tier iv') || low.includes('2n')) {
-      patch.uptimeTier = 'Tier IV';
-      applied.push('Upgraded redundancy to Tier IV (2N)');
-    } else if (low.includes('tier iii') || low.includes('n+1')) {
-      patch.uptimeTier = 'Tier III';
-      applied.push('Set redundancy to Tier III (N+1)');
-    }
-    if (low.includes('lfp')) {
-      patch.batteryChemistry = 'LFP';
-      applied.push('Switched battery chemistry to Lithium-Iron-Phosphate (LFP)');
-    } else if (low.includes('vrla')) {
-      patch.batteryChemistry = 'VRLA';
-      applied.push('Switched battery chemistry to VRLA');
-    }
-    if (low.includes('zero water') || low.includes('dry')) {
-      patch.waterAvailability = 'Zero';
-      applied.push('Switched heat rejection to Zero-Water Dry Chiller posture');
-    } else if (low.includes('adiabatic')) {
-      patch.waterAvailability = 'Abundant';
-      applied.push('Enabled Adiabatic Free-Cooling Hybrid loop');
-    }
-    if (low.includes('raised floor') || low.includes('false floor')) {
-      patch.raisedFloorEnabled = !low.includes('no raised') && !low.includes('remove');
-      applied.push(patch.raisedFloorEnabled ? 'Enabled 700mm Heavy Raised Floor' : 'Switched to Direct Slab');
-    }
-    const marginMatch = low.match(/margin\s*(?:to|at)?\s*(\d+(?:\.\d+)?)\s*%/);
-    if (marginMatch) {
-      patch.marginPct = Number(marginMatch[1]);
-      applied.push(`Margin set to ${patch.marginPct}%`);
-    }
-    const runtimeMatch = low.match(/(\d+)\s*min(?:ute)?s?\s*(?:battery|ups)/);
-    if (runtimeMatch) {
-      patch.batteryRuntimeMin = Number(runtimeMatch[1]);
-      applied.push(`UPS battery runtime set to ${patch.batteryRuntimeMin} min`);
-    }
-
-    // Routed AI model refinement when Vault is unlocked
-    try {
-      if (yantraVault.isVaultUnlocked()) {
-        const res = await runAtlasCaaSCompletion({
-          capability: 'stage2_finetune',
-          goal: routingGoal,
-          systemPrompt:
-            'You are a Principal MEP & Civil Data Center Engineer. Translate the fine-tuning request into STRICT JSON ONLY: {"uptimeTier"?:"Tier II"|"Tier III"|"Tier IV","batteryChemistry"?:"LFP"|"VRLA","batteryRuntimeMin"?:number,"dgAutonomyHours"?:number,"waterAvailability"?:"Abundant"|"Constrained"|"Zero","raisedFloorEnabled"?:boolean,"marginPct"?:number,"contingencyPct"?:number,"futureGrowthReservePct"?:number,"includeZldRecovery"?:boolean,"includeMonsoonCanopy"?:boolean,"explanation":string}',
-          userPrompt: `Current Project: ${(eng.totalDesignContKw / 1000).toFixed(2)} MW in ${project.cityQuery}, Tier=${project.uptimeTier}, Battery=${project.batteryChemistry} (${project.batteryRuntimeMin}m), Water=${project.waterAvailability}, PUE=${beforePue}, PreTax=${formatMoney(beforeCapex, project.currency, standards)}. Engineer instruction: "${prompt}"`
-        });
-        const m = res.text.match(/\{[\s\S]*\}/);
-        if (m) {
-          const parsed = JSON.parse(m[0]) as Record<string, unknown>;
-          if (
-            parsed.uptimeTier === 'Tier II' ||
-            parsed.uptimeTier === 'Tier III' ||
-            parsed.uptimeTier === 'Tier IV'
-          ) {
-            patch.uptimeTier = parsed.uptimeTier as UptimeTier;
-          }
-          if (parsed.batteryChemistry === 'LFP' || parsed.batteryChemistry === 'VRLA') {
-            patch.batteryChemistry = parsed.batteryChemistry;
-          }
-          if (typeof parsed.batteryRuntimeMin === 'number') {
-            patch.batteryRuntimeMin = parsed.batteryRuntimeMin;
-          }
-          if (typeof parsed.dgAutonomyHours === 'number') {
-            patch.dgAutonomyHours = parsed.dgAutonomyHours;
-          }
-          if (
-            parsed.waterAvailability === 'Abundant' ||
-            parsed.waterAvailability === 'Constrained' ||
-            parsed.waterAvailability === 'Zero'
-          ) {
-            patch.waterAvailability = parsed.waterAvailability;
-          }
-          if (typeof parsed.raisedFloorEnabled === 'boolean') {
-            patch.raisedFloorEnabled = parsed.raisedFloorEnabled;
-          }
-          if (typeof parsed.marginPct === 'number') {
-            patch.marginPct = parsed.marginPct;
-          }
-          if (typeof parsed.contingencyPct === 'number') {
-            patch.contingencyPct = parsed.contingencyPct;
-          }
-          if (typeof parsed.futureGrowthReservePct === 'number') {
-            patch.futureGrowthReservePct = parsed.futureGrowthReservePct;
-          }
-          if (typeof parsed.includeZldRecovery === 'boolean') {
-            patch.includeZldRecovery = parsed.includeZldRecovery;
-          }
-          if (typeof parsed.includeMonsoonCanopy === 'boolean') {
-            patch.includeMonsoonCanopy = parsed.includeMonsoonCanopy;
-          }
-          if (typeof parsed.explanation === 'string' && parsed.explanation.trim()) {
-            setAiDeltaNote(`✓ ${parsed.explanation.trim()}`);
-          }
-        }
-      }
-    } catch {
-      // Deterministic adjustments still apply
-    }
-
-    onUpdateProject(patch);
-    if (!aiDeltaNote) {
-      setAiDeltaNote(
-        applied.length > 0
-          ? `✓ Applied: ${applied.join(' • ')}`
-          : '✓ Updated engineering parameters. Click any card below to inspect granular SKUs.'
-      );
-    }
-    setAiPrompt('');
-    setAiBusy(false);
-  };
-
+  const redCount = smeBoard.filter(c => getChairStatus(c) === 'red').length;
+  const signedCount = Object.values(signedOff).filter(Boolean).length;
   const vaultOpen = yantraVault.isVaultUnlocked();
 
   return (
     <div className="space-y-3.5 text-xs">
-      {/* Header Title (Clean & Airy, Zero Duplicate Buttons) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-        <div>
-          <h2 className="text-base sm:text-lg font-black navy-text">
-            System Engineering & Specifications — Inspect Engine
-          </h2>
-          <p className="text-slate-500">
-            Verified deterministic synthesis for {(eng.totalDesignContKw / 1000).toFixed(2)} MW continuous IT load • Click any block to inspect or override OEM SKUs.
-          </p>
-        </div>
-      </div>
-
-      {/* 4 CLEAN ARCHITECTURAL SYSTEM CARDS (TELECOM REMOVED) */}
-      <div className="space-y-3">
-        {/* CARD 1: ENCLOSURE & WHITE-SPACE */}
-        <div className="bg-white rounded-2xl card-shadow border border-slate-200 p-4 hover:border-[#002870] transition">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <Box className="w-4 h-4 coral-text" />
-                <h3 className="text-sm font-black navy-text">Enclosure & White-Space</h3>
-              </div>
-              <p className="text-slate-600">
-                {project.shellArchitecture === 'BnM_Hall'
-                  ? `Brick-and-Mortar Fire-Rated Hall (${project.bnmHallLengthM}m × ${project.bnmHallWidthM}m, Floor #${project.bnmFloorLevel}) • Fit: ${eng.bnmAux.hallFitStatus}`
-                  : `${eng.pods.length}× ISO Corten-A Modular Container Pods (${eng.containerTotalVolumeCum} m³) • ${project.hallTopology}`}
-              </p>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-900 border border-blue-200 text-[10px] font-black uppercase">
-                ✓ {eng.pods.length} {project.shellArchitecture === 'BnM_Hall' ? 'Bays' : 'Pods'} • {eng.totalItWhiteSpaceSqm} m²
-              </span>
-              <button
-                type="button"
-                onClick={() => openInspector('container_ws')}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 font-bold text-slate-800"
-              >
-                <SlidersHorizontal className="w-3 h-3" />
-                <span>Inspect</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="mt-3 pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-            <div className="flex flex-wrap items-center gap-3 font-bold text-slate-800">
-              <span>{eng.dlcRacks.length} DLC + {eng.acRacks.length} AC Racks</span>
-              <span className="text-slate-300">|</span>
-              <span>DLC ≤ {eng.governingMaxInletTempC}°C Inlet</span>
-              <span className="text-slate-300">|</span>
-              <span>{eng.whiteSpace.internalCduCount} Internal CDUs & {eng.whiteSpace.mandatoryPacCount} PACs</span>
-              <span className="text-slate-300">|</span>
-              <span>{eng.raisedFloor.enabled ? `${eng.raisedFloor.heightMm}mm False Floor` : 'Direct Slab'}</span>
-            </div>
-            <span className="text-slate-500 font-bold">
-              Scope: {formatMoney(enclosureCapex, project.currency, standards)} ({Math.round((enclosureCapex / totalPreTax) * 100)}%)
-            </span>
-          </div>
-        </div>
-
-        {/* CARD 2: CIVIL & PLINTH */}
-        <div className="bg-white rounded-2xl card-shadow border border-slate-200 p-4 hover:border-[#002870] transition">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <HardHat className="w-4 h-4 coral-text" />
-                <h3 className="text-sm font-black navy-text">Civil, Seismic & Plinth</h3>
-              </div>
-              <p className="text-slate-600">
-                {eng.civil.foundationType} • +{eng.civil.floodPlinthMm}mm RCC flood plinth • IS 1893 {project.seismicZone} anchorage
-              </p>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-900 border border-emerald-200 text-[10px] font-black uppercase">
-                ✓ Bearing FoS {eng.civil.bearingSafetyFactor}×
-              </span>
-              <button
-                type="button"
-                onClick={() => openInspector('civil_plinth')}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 font-bold text-slate-800"
-              >
-                <SlidersHorizontal className="w-3 h-3" />
-                <span>Inspect</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="mt-3 pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-            <div className="flex flex-wrap items-center gap-3 font-bold text-slate-800">
-              <span>Campus Footprint: {eng.totalCampusOccupiedSqm.toLocaleString()} m² ({eng.plotUtilizationPct}% Plot)</span>
-              <span className="text-slate-300">|</span>
-              <span>SBC {eng.civil.sbc} kN/m² (Imposed {eng.civil.imposedBearingKpa} kN/m²)</span>
-              <span className="text-slate-300">|</span>
-              <span>{eng.civil.unitGrossTonnes}T Unit Rigging Load</span>
-            </div>
-            <span className="text-slate-500 font-bold">
-              Scope: {formatMoney(civilCapex, project.currency, standards)} ({Math.round((civilCapex / totalPreTax) * 100)}%)
-            </span>
-          </div>
-        </div>
-
-        {/* CARD 3: POWER & COOLING MEP BOQ */}
-        <div className="bg-white rounded-2xl card-shadow border border-slate-200 p-4 hover:border-[#002870] transition">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <Building2 className="w-4 h-4 coral-text" />
-                <h3 className="text-sm font-black navy-text">Power & Cooling MEP BOQ</h3>
-              </div>
-              <p className="text-slate-600">
-                {eng.transformerUnits}× {eng.selTrafo.ratedCapacity}kVA K-13 Trafos • {eng.upsContainersCount}× {eng.selUps.ratedCapacity}kVA UPS ({project.batteryChemistry}) • {eng.dgUnitsCount}× {eng.selDg.ratedCapacity}kVA CPCB IV+ DGs • {eng.adiabaticUnits}× {eng.selCooler.ratedCapacity}kW Coolers
-              </p>
-            </div>
-
-            <div className="flex items-center gap-2">
-              {eng.dealPlaceholders.length === 0 ? (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-900 border border-emerald-200 text-[10px] font-black uppercase">
-                  ✓ 100% Verified OEMs
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-950 border border-amber-300 text-[10px] font-black uppercase">
-                  {eng.dealPlaceholders.length} Placeholder RFQ
-                </span>
-              )}
-              <button
-                type="button"
-                onClick={() => openInspector('mep_bom')}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg navy-bg text-white font-bold"
-              >
-                <SlidersHorizontal className="w-3 h-3" />
-                <span>BOQ & SKUs ({eng.bomItems.length})</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="mt-3 pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-            <div className="flex flex-wrap items-center gap-3 font-bold text-slate-800">
-              <span>PUE {eng.pueAnnualized} Target</span>
-              <span className="text-slate-300">|</span>
-              <span>{project.uptimeTier} ({eng.upsCalc.activeN}+{eng.upsCalc.redundantR} Power)</span>
-              <span className="text-slate-300">|</span>
-              <span>{eng.coolingMode.split('(')[0].trim()}</span>
-              <span className="text-slate-300">|</span>
-              <span>OEMs: {eng.selTrafo.make}, {eng.selUps.make}, {eng.selCooler.make}</span>
-            </div>
-            <span className="coral-text font-black">
-              MEP & Services: {formatMoney(mepCapex, project.currency, standards)} ({Math.round((mepCapex / totalPreTax) * 100)}%)
-            </span>
-          </div>
-        </div>
-
-        {/* CARD 4: VALIDATION GATE */}
-        <div className="bg-white rounded-2xl card-shadow border border-slate-200 p-4 hover:border-[#002870] transition">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 coral-text" />
-                <h3 className="text-sm font-black navy-text">Validation & Statutory Gate</h3>
-              </div>
-              <p className="text-slate-600">
-                ASHRAE TC 9.9 thermal loop check, Uptime {project.uptimeTier} topology verification, BIS / NBC fire-lane & PESO HSD storage compliance
-              </p>
-            </div>
-
-            <div className="flex items-center gap-2">
-              {eng.unwaivedFailCount === 0 ? (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-900 border border-emerald-200 text-[10px] font-black uppercase">
-                  <CheckCircle2 className="w-3 h-3" />
-                  Compliant • {project.uptimeTier} Ready
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-red-50 text-red-800 border border-red-200 text-[10px] font-black uppercase">
-                  <AlertTriangle className="w-3 h-3" />
-                  {eng.unwaivedFailCount} Unwaived Alert(s)
-                </span>
-              )}
-              <button
-                type="button"
-                onClick={() => openInspector('validation')}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 font-bold text-slate-800"
-              >
-                <span>Audit ({eng.validations.length})</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="mt-3 pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-            <div className="flex flex-wrap items-center gap-3 font-bold text-slate-800">
-              <span>{eng.mii.miiClassLabel}</span>
-              <span className="text-slate-300">|</span>
-              <span>Boundary Noise: {eng.boundaryNoiseDba} dBA</span>
-              <span className="text-slate-300">|</span>
-              <span>Waivers: {eng.waivedCount} Accepted</span>
-            </div>
-            <span className="text-emerald-700 font-bold">Soft Gate Open for Export ✓</span>
-          </div>
-        </div>
-      </div>
-
-      {/* BOTTOM AI FINE-TUNE PROMPT BAR */}
-      <div className="bg-white rounded-2xl card-shadow border border-slate-200 p-4 space-y-2.5">
+      {/* 1. 7-SME VIRTUAL DESIGN REVIEW BOARD STRIP */}
+      <div className="bg-white rounded-2xl card-shadow border border-slate-200 p-3.5 space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-            <Sparkles className="w-3.5 h-3.5 coral-text" />
-            AI Engineering Fine-Tune Prompt
-          </span>
+          <div>
+            <span className="text-[10px] font-black uppercase tracking-wider coral-text">
+              7-Chair Virtual Engineering & Commercial Review Board
+            </span>
+            <h2 className="text-sm sm:text-base font-black navy-text">
+              Pre-Emptive SME Design Audit & Causal Walkthrough
+            </h2>
+          </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
-              {(
-                [
-                  ['cheapest', 'Economy'],
-                  ['fastest', 'Fast'],
-                  ['best_quality', 'Studio']
-                ] as const
-              ).map(([gId, gLabel]) => (
-                <button
-                  key={gId}
-                  type="button"
-                  onClick={() => {
-                    setRoutingGoal(gId);
-                    saveAtlasRoutingGoal(gId);
-                  }}
-                  className={`px-2 py-0.5 rounded text-[10px] font-bold transition ${
-                    routingGoal === gId ? 'coral-bg text-white' : 'text-slate-600 hover:bg-white'
+          <div className="flex items-center gap-2 text-[11px] font-bold">
+            {redCount > 0 && (
+              <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-800 border border-red-200">
+                {redCount} Red Flag{redCount > 1 ? 's' : ''}
+              </span>
+            )}
+            <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+              {signedCount}/7 Signed Off
+            </span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-1.5">
+          {smeBoard.map(chair => {
+            const Icon = getChairIcon(chair.id);
+            const st = getChairStatus(chair);
+            const active = activeSme === chair.id;
+            return (
+              <button
+                key={chair.id}
+                type="button"
+                onClick={() => {
+                  setActiveSme(chair.id);
+                  setAiResponse('');
+                }}
+                className={`p-2 rounded-xl border text-left transition flex flex-col justify-between gap-1 ${
+                  active
+                    ? 'navy-bg text-white border-transparent shadow-sm'
+                    : st === 'red'
+                      ? 'bg-red-50/70 border-red-300 text-slate-900 hover:bg-red-50'
+                      : st === 'signed'
+                        ? 'bg-emerald-50/70 border-emerald-200 text-slate-900 hover:bg-emerald-50'
+                        : 'bg-slate-50 border-slate-200 text-slate-800 hover:bg-slate-100'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <Icon className={`w-3.5 h-3.5 ${active ? 'text-white' : 'coral-text'}`} />
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      st === 'red'
+                        ? 'bg-red-500 animate-pulse'
+                        : st === 'signed'
+                          ? 'bg-emerald-500'
+                          : st === 'amber'
+                            ? 'bg-amber-400'
+                            : 'bg-slate-300'
+                    }`}
+                  />
+                </div>
+                <div className="font-black text-[11px] truncate">{chair.shortName}</div>
+                <div
+                  className={`text-[9px] truncate ${
+                    active ? 'text-white/80' : 'text-slate-500'
                   }`}
                 >
-                  {gLabel}
-                </button>
-              ))}
-            </div>
+                  {chair.headlineMetric}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
-            {onOpenKosh && (
-              <button
-                type="button"
-                onClick={onOpenKosh}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 bg-white text-[10px] font-bold text-slate-700"
-              >
-                <Cpu className="w-3 h-3" />
-                <span>Models</span>
-              </button>
-            )}
-            {!vaultOpen && onOpenVault && (
-              <button
-                type="button"
-                onClick={onOpenVault}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-100 border border-amber-300 text-amber-950 text-[10px] font-bold"
-              >
-                <KeyRound className="w-3 h-3" />
-                <span>Unlock Vault</span>
-              </button>
-            )}
+      {/* 2. ACTIVE SME CHAIR CAUSAL WALKTHROUGH & PRE-EMPTIVE RED-FLAG PANEL */}
+      <div className="bg-white rounded-2xl card-shadow border border-slate-200 p-4 space-y-3.5">
+        <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-3">
+          <div>
+            <div className="text-[10px] font-black uppercase tracking-wider coral-text">
+              Active Chair • {currentChair.shortName}
+            </div>
+            <h3 className="text-base font-black navy-text">{currentChair.roleTitle}</h3>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => openInspector(currentChair.inspectorTab)}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 font-bold text-slate-800"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>Granular OEM & Form Overrides</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setSignedOff(prev => ({ ...prev, [currentChair.id]: true }));
+                const idx = smeBoard.findIndex(s => s.id === currentChair.id);
+                if (idx >= 0 && idx < smeBoard.length - 1) {
+                  setActiveSme(smeBoard[idx + 1].id);
+                  setAiResponse('');
+                }
+              }}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white font-black"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>
+                {signedOff[currentChair.id] ? 'Signed Off ✓' : 'Sign Off & Next SME →'}
+              </span>
+            </button>
           </div>
         </div>
 
-        <div className="flex flex-col sm:flex-row gap-2">
-          <input
-            type="text"
-            value={aiPrompt}
-            onChange={e => setAiPrompt(e.target.value)}
-            onKeyDown={e => e.key === 'Enter' && handleFineTunePrompt()}
-            placeholder="Ask AI to optimize Cost/MW, switch to LFP 15-min batteries, upgrade to Tier IV 2N, or enable Zero-Water dry cooling..."
-            className="flex-1 border border-slate-300 rounded-xl px-3.5 py-2 bg-slate-50 focus:bg-white font-medium"
-          />
-          <button
-            type="button"
-            disabled={aiBusy}
-            onClick={() => handleFineTunePrompt()}
-            className="px-4 py-2 rounded-xl navy-bg text-white font-black whitespace-nowrap disabled:opacity-50"
-          >
-            {aiBusy ? 'Tuning...' : 'Fine-Tune'}
-          </button>
+        {/* Causal Engineering Rationale */}
+        <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-800 leading-relaxed font-medium">
+          {currentChair.walkthrough}
         </div>
 
-        {/* 1-Tap Value-Engineering Chips */}
-        <div className="flex flex-wrap gap-1.5">
-          {[
-            'Optimize for lowest Cost/MW',
-            'Switch to LFP + 15 min UPS runtime',
-            'Enable Zero-Water Dry Cooling',
-            'Upgrade to Tier IV 2N'
-          ].map(chip => (
-            <button
-              key={chip}
-              type="button"
-              onClick={() => handleFineTunePrompt(chip)}
-              className="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[10px] transition"
+        {/* Pre-Emptive Red-Flag / Amber / Verified Findings */}
+        <div className="space-y-2">
+          {currentChair.findings.map((f, idx) => (
+            <div
+              key={idx}
+              className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
+                f.severity === 'red'
+                  ? 'bg-red-50/80 border-red-300 text-red-950'
+                  : f.severity === 'amber'
+                    ? 'bg-amber-50/80 border-amber-300 text-amber-950'
+                    : 'bg-emerald-50/60 border-emerald-200 text-emerald-950'
+              }`}
             >
-              ✦ {chip}
-            </button>
+              <div className="space-y-0.5">
+                <div className="font-black flex items-center gap-1.5">
+                  {f.severity === 'ok' ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
+                  ) : (
+                    <AlertTriangle
+                      className={`w-4 h-4 flex-shrink-0 ${
+                        f.severity === 'red' ? 'text-red-600' : 'text-amber-600'
+                      }`}
+                    />
+                  )}
+                  <span>{f.title}</span>
+                </div>
+                <p className="text-[11px] opacity-90">{f.rationale}</p>
+              </div>
+
+              {f.fixLabel && f.fixPatch && (
+                <button
+                  type="button"
+                  onClick={() => onUpdateProject(f.fixPatch!)}
+                  className="px-3 py-1.5 rounded-lg coral-bg text-white font-black whitespace-nowrap shadow-2xs flex-shrink-0"
+                >
+                  ⚡ {f.fixLabel}
+                </button>
+              )}
+            </div>
           ))}
         </div>
 
-        {aiDeltaNote && (
-          <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 font-bold">
-            {aiDeltaNote}
+        {/* Direct Consultation Input with Active SME */}
+        <div className="pt-2 border-t border-slate-100 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 flex items-center gap-1">
+              <Sparkles className="w-3.5 h-3.5 coral-text" />
+              Quiz or Challenge the {currentChair.roleTitle}
+            </span>
+
+            <div className="flex items-center gap-1.5">
+              <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+                {(
+                  [
+                    ['cheapest', 'Economy'],
+                    ['fastest', 'Fast'],
+                    ['best_quality', 'Studio']
+                  ] as const
+                ).map(([gId, gLabel]) => (
+                  <button
+                    key={gId}
+                    type="button"
+                    onClick={() => {
+                      setRoutingGoal(gId);
+                      saveAtlasRoutingGoal(gId);
+                    }}
+                    className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                      routingGoal === gId ? 'coral-bg text-white' : 'text-slate-600'
+                    }`}
+                  >
+                    {gLabel}
+                  </button>
+                ))}
+              </div>
+              {onOpenKosh && (
+                <button
+                  type="button"
+                  onClick={onOpenKosh}
+                  className="p-1 rounded-lg border border-slate-200 bg-white text-slate-700"
+                  title="AI Models"
+                >
+                  <Cpu className="w-3.5 h-3.5" />
+                </button>
+              )}
+              {!vaultOpen && onOpenVault && (
+                <button
+                  type="button"
+                  onClick={onOpenVault}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-100 border border-amber-300 text-amber-950 text-[10px] font-bold"
+                >
+                  <KeyRound className="w-3 h-3" />
+                  <span>Unlock Vault</span>
+                </button>
+              )}
+            </div>
           </div>
-        )}
+
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="text"
+              value={aiPrompt}
+              onChange={e => setAiPrompt(e.target.value)}
+              onKeyDown={e => e.key === 'Enter' && handleAskSme()}
+              placeholder={`Ask ${currentChair.roleTitle} to explain a tradeoff, swap an OEM, or stress-test a failure mode...`}
+              className="flex-1 border border-slate-300 rounded-xl px-3.5 py-2 bg-slate-50 focus:bg-white font-medium"
+            />
+            <button
+              type="button"
+              disabled={aiBusy}
+              onClick={() => handleAskSme()}
+              className="px-4 py-2 rounded-xl navy-bg text-white font-black whitespace-nowrap disabled:opacity-50"
+            >
+              {aiBusy ? 'Consulting...' : 'Ask SME'}
+            </button>
+          </div>
+
+          {aiResponse && (
+            <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-200 text-slate-800 leading-relaxed font-medium">
+              {aiResponse}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* NON-DESTRUCTIVE SLIDE-OVER INSPECTOR MOUNTING PRESERVED STAGE2DESIGN */}
@@ -544,11 +716,7 @@ export const Stage2DesignEngine: React.FC<Stage2DesignEngineProps> = ({
                   Granular Engineering & OEM Override Inspector
                 </div>
                 <div className="text-sm font-black navy-text">
-                  {drawerSubTab === 'container_ws' && 'Enclosure, White-Space & Branding Overrides'}
-                  {drawerSubTab === 'civil_plinth' && 'Civil Foundation, Plinth & BnM Parameters'}
-                  {drawerSubTab === 'mep_bom' && 'Yard MEP Synthesis, OEM SKUs & Line-Item BOQ'}
-                  {drawerSubTab === 'logistics_rigging' && 'Heavy-Lift Logistics & Rigging'}
-                  {drawerSubTab === 'validation' && 'Statutory & Uptime Validation Waivers'}
+                  Classic Stage 2 Parameter & BOQ Editor
                 </div>
               </div>
               <button
