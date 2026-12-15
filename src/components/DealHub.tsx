@@ -33,15 +33,12 @@ export const DealHub: React.FC<DealHubProps> = ({
   nonItCatalog,
   standards,
   supplyItems,
-  driveToken,
-  driveStatus,
   onSelectDeal,
   onCreateDeal,
   onCloneDeal,
   onDeleteDeal,
   onOpenSaveModal,
-  onImportLocalFile,
-  onGoogleSignIn
+  onImportLocalFile
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -65,40 +62,24 @@ export const DealHub: React.FC<DealHubProps> = ({
           </span>
           <h2 className="text-xl font-bold navy-text mt-1">Customer Deals & Turnkey AI Data Center Proposals</h2>
           <p className="text-xs text-slate-600 mt-0.5">
-            Create, open, clone, or delete deal JSONs locally or via Google Drive Picker (master catalog files protected).
+            Create, open, clone, or manage deal proposals locally or from your connected cloud drive.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <button onClick={onCreateDeal} className="px-4 py-2 rounded-lg coral-bg text-white font-bold shadow">
-            + Create New Deal
-          </button>
-          <button
-            onClick={() => onOpenSaveModal('save')}
-            className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold"
-          >
-            💾 Save As...
+            + New Deal
           </button>
           <button
             onClick={() => onOpenSaveModal('open')}
             className="px-3.5 py-2 rounded-lg navy-bg text-white font-bold"
           >
-            📂 Open (Local / Drive)
+            📂 Open (Local / Cloud)
           </button>
           <label className="px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-bold navy-text cursor-pointer">
-            ⬆ Quick Import .JSON
+            ⬆ Import .JSON
             <input type="file" accept=".json" onChange={onImportLocalFile} className="hidden" />
           </label>
-          <button
-            onClick={onGoogleSignIn}
-            className={`px-3 py-2 rounded-lg border font-bold ${
-              driveToken
-                ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
-                : 'bg-slate-50 border-slate-300 text-slate-700'
-            }`}
-          >
-            ☁ {driveToken ? driveStatus : 'Connect Google Drive'}
-          </button>
         </div>
       </div>
 
@@ -219,7 +200,7 @@ export const DealHub: React.FC<DealHubProps> = ({
                   </button>
                   <button
                     onClick={() => onDeleteDeal(p.id)}
-                    className="px-2 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 font-bold border border-red-200"
+                    className="px-2.5 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 font-bold border border-red-200"
                     title="Delete Deal"
                   >
                     🗑️
