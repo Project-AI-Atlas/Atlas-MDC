@@ -2,13 +2,7 @@ import PptxGenJS from 'pptxgenjs';
 import type { EngineeringResult, MasterStandards, ProjectDeal } from '../types/mdc';
 import { formatMoney, totalHsdK } from './engineeringEngine';
 import type { StoredPptxTemplate } from './templateStorage';
-import {
-  ATLAS_MDC_APP_ID,
-  loadAtlasRoutingGoal,
-  yantraModelApi,
-  yantraVault,
-  type RoutingGoal
-} from '../yantra/yantraClient';
+import type { RoutingGoal } from '../yantra/yantraClient';
 import { ATLAS_TYPOGRAPHY } from '../theme/atlasTypography';
 
 export const PPTX_PALETTE = {
@@ -77,7 +71,10 @@ Return STRICT JSON with keys:
 {"executiveThesis":"...","thermalPhysicsStory":"...","cityDriversStory":"...","tradeoffsStory":"...","commercialStory":"..."}`;
 }
 
-function pickNarrativeModel(goal: RoutingGoal): string {
+function pickNarrativeModel(
+  yantraVault: typeof import('../yantra/yantraClient').yantraVault,
+  goal: RoutingGoal
+): string {
   const enabled = yantraVault.getEnabledModelsForStage('chat') || [];
   const runnableIds = enabled
     .map(entry => entry.model?.id)
@@ -111,36 +108,45 @@ export async function polishConsultingNarrativeWithByokGemini(
   const key = apiKey.trim();
   const prompt = buildNarrativePrompt(project, eng, standards);
 
-  if (!key && yantraVault.isVaultUnlocked()) {
-    const goal = loadAtlasRoutingGoal();
-    const modelCatalogId = pickNarrativeModel(goal);
-    const t0 = Date.now();
-    const res = await yantraModelApi.generateWithMeta({
-      modelCatalogId,
-      systemPrompt:
-        'You are a Principal Infrastructure Partner. Return STRICT valid JSON only with the 5 requested narrative keys.',
-      userPrompt: prompt
-    });
+  if (!key) {
+    const {
+      ATLAS_MDC_APP_ID,
+      loadAtlasRoutingGoal,
+      yantraModelApi,
+      yantraVault
+    } = await import('../yantra/yantraClient');
 
-    try {
-      yantraVault.recordWalletLedgerEntry({
-        appId: ATLAS_MDC_APP_ID,
-        capability: 'pptx_narrative',
-        providerId: res.meta?.providerId || 'openrouter',
-        modelId: res.meta?.resolvedModel || modelCatalogId,
-        actualCostUsd: 0.001,
-        inputTokens: Math.ceil(prompt.length / 4),
-        outputTokens: Math.ceil(res.text.length / 4),
-        durationMs: Date.now() - t0,
-        note: `PPTX Narrative (${goal})`
+    if (yantraVault.isVaultUnlocked()) {
+      const goal = loadAtlasRoutingGoal();
+      const modelCatalogId = pickNarrativeModel(yantraVault, goal);
+      const t0 = Date.now();
+      const res = await yantraModelApi.generateWithMeta({
+        modelCatalogId,
+        systemPrompt:
+          'You are a Principal Infrastructure Partner. Return STRICT valid JSON only with the 5 requested narrative keys.',
+        userPrompt: prompt
       });
-    } catch {
-      // Never block export on ledger logging
-    }
 
-    const m = res.text.match(/\{[\s\S]*\}/);
-    if (!m) throw new Error('Could not parse narrative JSON from Yantra CaaS model.');
-    return JSON.parse(m[0]) as ConsultingNarrativeOverride;
+      try {
+        yantraVault.recordWalletLedgerEntry({
+          appId: ATLAS_MDC_APP_ID,
+          capability: 'pptx_narrative',
+          providerId: res.meta?.providerId || 'openrouter',
+          modelId: res.meta?.resolvedModel || modelCatalogId,
+          actualCostUsd: 0.001,
+          inputTokens: Math.ceil(prompt.length / 4),
+          outputTokens: Math.ceil(res.text.length / 4),
+          durationMs: Date.now() - t0,
+          note: `PPTX Narrative (${goal})`
+        });
+      } catch {
+        // Never block export on ledger logging
+      }
+
+      const m = res.text.match(/\{[\s\S]*\}/);
+      if (!m) throw new Error('Could not parse narrative JSON from Yantra CaaS model.');
+      return JSON.parse(m[0]) as ConsultingNarrativeOverride;
+    }
   }
 
   if (!key) {
