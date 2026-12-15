@@ -312,26 +312,26 @@ export const AppShell: React.FC<AppShellProps> = ({
         <div className="space-y-1">
           {!compact && (
             <div className="px-3 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              Yantra AI Runtime
+              AI & Cloud
             </div>
           )}
           <button
             onClick={() => handleNavClick(onOpenYantraKosh)}
             className={navItemClass(false)}
-            title="Yantra Kosh — Model Registry"
+            title="ATLAS AI Model Registry"
           >
             <Cpu className="w-4 h-4 flex-shrink-0" />
-            {!compact && <span className="truncate">Yantra Kosh (Models)</span>}
+            {!compact && <span className="truncate">AI Models</span>}
           </button>
           <button
             onClick={() => handleNavClick(onOpenYantraVault)}
             className={navItemClass(false)}
-            title="Yantra Key Vault"
+            title="ATLAS API Key Vault"
           >
             <KeyRound className="w-4 h-4 flex-shrink-0" />
             {!compact && (
               <span className="truncate flex-1 text-left">
-                Key Vault {yantraVaultUnlocked ? '• Open' : '• Locked'}
+                API Key Vault {yantraVaultUnlocked ? '• Open' : '• Locked'}
               </span>
             )}
           </button>
@@ -346,7 +346,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30'
               : 'bg-white/10 hover:bg-white/20 text-slate-200'
           }`}
-          title={yantraSignedIn ? 'Sign out of Yantra Cloud (locks vault)' : 'Sign in to Google Drive / OneDrive via Yantra'}
+          title={yantraSignedIn ? 'Sign out of Cloud (locks API vault)' : 'Sign in to Google Drive or Microsoft OneDrive'}
         >
           {yantraSignedIn ? (
             <LogOut className="w-4 h-4 flex-shrink-0" />
@@ -355,27 +355,12 @@ export const AppShell: React.FC<AppShellProps> = ({
           )}
           {!compact && (
             <span className="truncate">
-              {yantraSignedIn ? 'Sign Out (Yantra)' : 'Cloud Sign In'}
+              {yantraSignedIn ? 'Sign Out' : 'Cloud Sign In'}
             </span>
           )}
         </button>
 
-        {!yantraSignedIn && (
-          <button
-            onClick={onGoogleSignIn}
-            className={`w-full flex items-center justify-center gap-2 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold transition ${
-              driveToken
-                ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
-                : 'bg-white/5 hover:bg-white/10 text-slate-300'
-            }`}
-            title={driveToken ? `Google Drive: ${driveStatus}` : 'Legacy Drive Picker'}
-          >
-            <Cloud className="w-3.5 h-3.5 flex-shrink-0" />
-            {!compact && (
-              <span className="truncate">{driveToken ? driveStatus : 'Legacy Drive'}</span>
-            )}
-          </button>
-        )}
+
 
         {!compact && migratedFrom && (
           <div className="text-[10px] text-center text-slate-400 truncate">
@@ -495,7 +480,7 @@ export const AppShell: React.FC<AppShellProps> = ({
 
                 {paletteMenuOpen && (
                   <div
-                    className={`absolute right-0 mt-2 w-60 rounded-2xl shadow-xl border p-2 z-50 space-y-1 ${
+                    className={`absolute left-0 lg:left-auto lg:right-0 mt-2 w-64 max-w-[calc(100vw-1.5rem)] rounded-2xl shadow-xl border p-2 z-50 space-y-1 ${
                       activeCanvas.isDark
                         ? 'bg-[#0F172A] border-slate-700 text-slate-100'
                         : 'bg-white border-slate-200 text-slate-900'
@@ -544,47 +529,49 @@ export const AppShell: React.FC<AppShellProps> = ({
               />
 
               {pillar === 'deal_studio' && (
-                <button
-                  onClick={onToggleWhatIf}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold border transition ${
-                    whatIfOpen
-                      ? 'coral-bg text-white border-[#FF5539]'
-                      : 'bg-amber-50 hover:bg-amber-100 text-amber-950 border-amber-300'
-                  }`}
-                >
-                  <Zap className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">{whatIfOpen ? 'Hide What-If' : 'What-If'}</span>
-                </button>
+                <>
+                  <button
+                    onClick={onToggleWhatIf}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl font-bold border transition ${
+                      whatIfOpen
+                        ? 'coral-bg text-white border-[#FF5539]'
+                        : 'bg-amber-50 hover:bg-amber-100 text-amber-950 border-amber-300'
+                    }`}
+                  >
+                    <Zap className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">{whatIfOpen ? 'Hide What-If' : 'What-If'}</span>
+                  </button>
+
+                  <button
+                    onClick={onOpenEmailModal}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-orange-300 bg-orange-50 hover:bg-orange-100 font-bold text-orange-950"
+                    title="Email Proposal Pack (Outlook / Gmail)"
+                  >
+                    <Mail className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Email</span>
+                  </button>
+
+                  <button
+                    onClick={() => onOpenSaveModal('open')}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border font-bold ${
+                      activeCanvas.isDark
+                        ? 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-100'
+                        : 'border-slate-300 bg-white hover:bg-slate-50 navy-text'
+                    }`}
+                  >
+                    <FolderOpen className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Open</span>
+                  </button>
+
+                  <button
+                    onClick={() => onOpenSaveModal('save')}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl navy-bg hover:opacity-95 text-white font-bold"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>Save As</span>
+                  </button>
+                </>
               )}
-
-              <button
-                onClick={onOpenEmailModal}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-orange-300 bg-orange-50 hover:bg-orange-100 font-bold text-orange-950"
-                title="Email Proposal Pack (Outlook Desktop / Outlook Web / Gmail)"
-              >
-                <Mail className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Email</span>
-              </button>
-
-              <button
-                onClick={() => onOpenSaveModal('open')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border font-bold ${
-                  activeCanvas.isDark
-                    ? 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-100'
-                    : 'border-slate-300 bg-white hover:bg-slate-50 navy-text'
-                }`}
-              >
-                <FolderOpen className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Open</span>
-              </button>
-
-              <button
-                onClick={() => onOpenSaveModal('save')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl navy-bg hover:opacity-95 text-white font-bold"
-              >
-                <Save className="w-3.5 h-3.5" />
-                <span>Save As</span>
-              </button>
             </div>
           </div>
 
