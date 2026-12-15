@@ -359,7 +359,15 @@ export default function App() {
       standards,
       supplyIntel.items
     );
-    updateCurrentProject(patch);
+    updateCurrentProject({
+      ...patch,
+      storyboardConfirmed: {
+        site: true,
+        compute: true,
+        enclosure: true,
+        resilience: true
+      }
+    });
     setStudioStage(2);
     setDesignSubTab('mep_bom');
     setPillar('deal_studio');
@@ -544,6 +552,8 @@ export default function App() {
             designSubTab={designSubTab}
             whatIfOpen={whatIfOpen}
             onOpenReviewNotes={() => setReviewNotesOpen(true)}
+            onOpenVault={() => setMdcModal('vault')}
+            onOpenKosh={() => setMdcModal('kosh')}
             onChangeStage={setStudioStage}
             onChangeDesignSubTab={setDesignSubTab}
             onCloseWhatIf={() => setWhatIfOpen(false)}
