@@ -244,8 +244,10 @@ export interface LogisticsOverrides {
 export interface StoryboardConfirmationState {
   site?: boolean;
   compute?: boolean;
+  cooling?: boolean;
   enclosure?: boolean;
   resilience?: boolean;
+  nonIt?: boolean;
 }
 
 export interface DealReviewNote {
