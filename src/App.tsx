@@ -1,12 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  AuthGatePanel,
   KeyVaultUnlockModal,
   ModelRegistryPanel,
   VaultPanel
 } from '@project-yantra/yantra-sdk';
 import { X } from 'lucide-react';
 import { AppShell, type DesignSubTab, type ToastNotice, type TopPillar } from './components/AppShell';
+import { AtlasCloudSignInModal } from './components/AtlasCloudSignInModal';
 import { DealHub } from './components/DealHub';
 import { EmailProposalModal } from './components/EmailProposalModal';
 import { PortfolioDashboard } from './components/PortfolioDashboard';
@@ -49,7 +49,6 @@ import type {
   SupplyChainSku
 } from './types/mdc';
 
-const YantraAuthGate = AuthGatePanel as unknown as React.ComponentType<Record<string, unknown>>;
 const YantraUnlockModal = KeyVaultUnlockModal as unknown as React.ComponentType<Record<string, unknown>>;
 const YantraKoshPanel = ModelRegistryPanel as unknown as React.ComponentType<Record<string, unknown>>;
 const YantraVaultPanel = VaultPanel as unknown as React.ComponentType<Record<string, unknown>>;
@@ -197,7 +196,7 @@ export default function App() {
     try {
       await signOutAtlasMdc();
       refreshYantraStatus();
-      pushToast('Signed out of Yantra Cloud & locked Key Vault.', 'info');
+      pushToast('Signed out & locked API Key Vault.', 'info');
     } catch {
       pushToast('Sign out completed locally.', 'info');
     }
@@ -603,10 +602,10 @@ export default function App() {
           <div className="bg-white text-slate-900 rounded-2xl shadow-2xl border border-slate-200 w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden">
             <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between bg-slate-50">
               <div className="text-xs font-black uppercase tracking-wider text-[#002870]">
-                {yantraModal === 'auth' && 'Yantra Cloud Sign In (Google Drive / OneDrive)'}
-                {yantraModal === 'unlock' && 'Unlock Yantra Key Vault'}
-                {yantraModal === 'vault' && 'Yantra Key Vault & Provider Wallets'}
-                {yantraModal === 'kosh' && 'Yantra Kosh — Model Registry'}
+                {yantraModal === 'auth' && 'ATLAS Cloud Sign In (Google Drive / OneDrive)'}
+                {yantraModal === 'unlock' && 'Unlock ATLAS API Key Vault'}
+                {yantraModal === 'vault' && 'ATLAS API Key Vault & Provider Credits'}
+                {yantraModal === 'kosh' && 'ATLAS AI Model Registry'}
               </div>
               <button
                 type="button"
@@ -623,14 +622,15 @@ export default function App() {
 
             <div className="flex-1 overflow-y-auto p-4">
               {yantraModal === 'auth' && (
-                <YantraAuthGate
-                  auth={yantraAuth}
-                  storage={yantraStorage}
-                  appName="ATLAS | MDC Configurator"
+                <AtlasCloudSignInModal
                   onAuthenticated={() => {
                     refreshYantraStatus();
                     setYantraModal('none');
-                    pushToast('Connected to Yantra Cloud.');
+                    pushToast('Connected to Cloud Storage.');
+                  }}
+                  onContinueOffline={() => {
+                    setYantraModal('none');
+                    pushToast('Continuing in local offline mode.', 'info');
                   }}
                 />
               )}
@@ -643,7 +643,7 @@ export default function App() {
                   onUnlocked={() => {
                     refreshYantraStatus();
                     setYantraModal('vault');
-                    pushToast('Yantra Key Vault unlocked.');
+                    pushToast('API Key Vault unlocked.');
                   }}
                   onClose={() => {
                     setYantraModal('none');
