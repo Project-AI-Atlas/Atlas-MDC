@@ -28,14 +28,16 @@ import {
   saveWorkspaceState
 } from './engine/storageAdapter';
 import {
+  applyCorporatePaletteToDocument,
   loadSavedCanvasId,
   saveCanvasId,
   type CorporateCanvasId
 } from './theme/corporatePalettes';
 import {
   ATLAS_MDC_APP_ID,
+  getAtlasAuthSnapshot,
+  initAtlasAuthSession,
   signOutAtlasMdc,
-  yantraAuth,
   yantraStorage,
   yantraVault
 } from './yantra/yantraClient';
@@ -53,34 +55,6 @@ import type {
 const YantraUnlockModal = KeyVaultUnlockModal as unknown as React.ComponentType<Record<string, unknown>>;
 const YantraKoshPanel = ModelRegistryPanel as unknown as React.ComponentType<Record<string, unknown>>;
 const YantraVaultPanel = VaultPanel as unknown as React.ComponentType<Record<string, unknown>>;
-
-function readAccountProfile(): AccountProfile | null {
-  try {
-    const authAny = yantraAuth as unknown as {
-      getUser?: () => Record<string, unknown> | null;
-      getSession?: () => Record<string, unknown> | null;
-      currentUser?: Record<string, unknown> | null;
-      getProvider?: () => string | null;
-    };
-    const session = authAny.getSession?.() || null;
-    const user =
-      authAny.getUser?.() ||
-      (session?.user as Record<string, unknown> | undefined) ||
-      authAny.currentUser ||
-      null;
-    if (!user && !session) return null;
-    return {
-      name: String(user?.name || user?.displayName || '').trim() || undefined,
-      email: String(user?.email || user?.userPrincipalName || '').trim() || undefined,
-      picture: String(user?.picture || user?.avatarUrl || user?.photoUrl || '').trim() || undefined,
-      provider: String(
-        authAny.getProvider?.() || session?.provider || user?.provider || ''
-      ).toLowerCase() || undefined
-    };
-  } catch {
-    return null;
-  }
-}
 
 export default function App() {
   const [initialBoot] = useState(() => loadWorkspaceWithMigration(DEFAULT_GOOGLE_CLIENT_ID));
@@ -120,14 +94,7 @@ export default function App() {
 
   // Cloud Auth & Vault state
   const [yantraModal, setYantraModal] = useState<'none' | 'auth' | 'unlock' | 'vault' | 'kosh'>('none');
-  const [yantraSignedIn, setYantraSignedIn] = useState<boolean>(() => {
-    try {
-      const authAny = yantraAuth as unknown as { isAuthenticated?: () => boolean };
-      return Boolean(authAny.isAuthenticated?.());
-    } catch {
-      return false;
-    }
-  });
+  const [yantraSignedIn, setYantraSignedIn] = useState<boolean>(() => getAtlasAuthSnapshot().signedIn);
   const [yantraVaultUnlocked, setYantraVaultUnlocked] = useState<boolean>(() => {
     try {
       return yantraVault.isVaultUnlocked();
@@ -135,24 +102,39 @@ export default function App() {
       return false;
     }
   });
-  const [accountProfile, setAccountProfile] = useState<AccountProfile | null>(() =>
-    readAccountProfile()
-  );
+  const [accountProfile, setAccountProfile] = useState<AccountProfile | null>(() => {
+    const snap = getAtlasAuthSnapshot();
+    return snap.signedIn ? snap : null;
+  });
 
   const refreshYantraStatus = () => {
-    try {
-      const authAny = yantraAuth as unknown as { isAuthenticated?: () => boolean };
-      setYantraSignedIn(Boolean(authAny.isAuthenticated?.()));
-    } catch {
-      setYantraSignedIn(false);
-    }
+    const snap = getAtlasAuthSnapshot();
+    setYantraSignedIn(snap.signedIn);
+    setAccountProfile(snap.signedIn ? snap : null);
     try {
       setYantraVaultUnlocked(yantraVault.isVaultUnlocked());
     } catch {
       setYantraVaultUnlocked(false);
     }
-    setAccountProfile(readAccountProfile());
   };
+
+  // Initialize OAuth redirect callback & session listener on boot
+  useEffect(() => {
+    let cleanup: (() => void) | undefined;
+    initAtlasAuthSession(refreshYantraStatus)
+      .then(unsub => {
+        cleanup = unsub;
+      })
+      .catch(() => {});
+    return () => {
+      cleanup?.();
+    };
+  }, []);
+
+  // Apply full corporate palette CSS variables across the entire app
+  useEffect(() => {
+    applyCorporatePaletteToDocument(canvasId);
+  }, [canvasId]);
 
   // Unsaved-work browser tab protection
   useEffect(() => {
@@ -506,6 +488,9 @@ export default function App() {
             standards={standards}
             supplyItems={supplyIntel.items}
             logoDataUrl={logoDataUrl}
+            vaultUnlocked={yantraVaultUnlocked}
+            onOpenVault={() => setYantraModal(yantraVaultUnlocked ? 'vault' : 'unlock')}
+            onOpenKosh={() => setYantraModal('kosh')}
             onSelectDeal={(id, st) => {
               handleSelectProject(id);
               if (st) setStudioStage(st);
