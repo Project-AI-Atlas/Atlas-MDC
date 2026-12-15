@@ -6,14 +6,18 @@ import {
   ChevronLeft,
   ChevronRight,
   Cloud,
+  Cpu,
   Database,
   FileOutput,
   FolderKanban,
   FolderOpen,
   HardHat,
+  KeyRound,
+  LogOut,
   Mail,
   Menu,
   Network,
+  Palette,
   Save,
   Settings,
   ShieldCheck,
@@ -24,6 +28,14 @@ import {
 } from 'lucide-react';
 import { formatMoney } from '../engine/engineeringEngine';
 import type { EngineeringResult, MasterStandards, ProjectDeal } from '../types/mdc';
+import { AtlasMdcLogo } from './AtlasMdcLogo';
+import { WalletPopover } from './WalletPopover';
+import {
+  CORPORATE_CANVAS_LIST,
+  CORPORATE_CANVAS_PALETTES,
+  type CorporateCanvasId
+} from '../theme/corporatePalettes';
+import { ATLAS_TYPOGRAPHY } from '../theme/atlasTypography';
 
 export type TopPillar = 'deal_hub' | 'portfolio' | 'deal_studio' | 'supply_chain' | 'master_crud';
 export type DesignSubTab =
@@ -49,17 +61,25 @@ interface AppShellProps {
   eng: EngineeringResult;
   standards: MasterStandards;
   logoDataUrl: string;
+  canvasId: CorporateCanvasId;
   lastSavedAt: string;
   migratedFrom: string | null;
   driveToken: string;
   driveStatus: string;
+  yantraSignedIn: boolean;
+  yantraVaultUnlocked: boolean;
   whatIfOpen: boolean;
   toasts: ToastNotice[];
   onSelectProject: (id: string) => void;
+  onChangeCanvasId: (id: CorporateCanvasId) => void;
   onNavigatePillar: (pillar: TopPillar) => void;
   onNavigateStudio: (stage: 1 | 2 | 3, subTab?: DesignSubTab) => void;
   onOpenSaveModal: (mode: 'save' | 'open') => void;
   onOpenEmailModal: () => void;
+  onOpenYantraAuth: () => void;
+  onOpenYantraVault: () => void;
+  onOpenYantraKosh: () => void;
+  onYantraSignOut: () => void;
   onGoogleSignIn: () => void;
   onToggleWhatIf: () => void;
   onDismissToast: (id: string) => void;
@@ -75,17 +95,25 @@ export const AppShell: React.FC<AppShellProps> = ({
   eng,
   standards,
   logoDataUrl,
+  canvasId,
   lastSavedAt,
   migratedFrom,
   driveToken,
   driveStatus,
+  yantraSignedIn,
+  yantraVaultUnlocked,
   whatIfOpen,
   toasts,
   onSelectProject,
+  onChangeCanvasId,
   onNavigatePillar,
   onNavigateStudio,
   onOpenSaveModal,
   onOpenEmailModal,
+  onOpenYantraAuth,
+  onOpenYantraVault,
+  onOpenYantraKosh,
+  onYantraSignOut,
   onGoogleSignIn,
   onToggleWhatIf,
   onDismissToast,
@@ -93,6 +121,9 @@ export const AppShell: React.FC<AppShellProps> = ({
 }) => {
   const [railCollapsed, setRailCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [paletteMenuOpen, setPaletteMenuOpen] = useState(false);
+
+  const activeCanvas = CORPORATE_CANVAS_PALETTES[canvasId] || CORPORATE_CANVAS_PALETTES.executive_white;
 
   const isStudioItemActive = (stage: 1 | 2 | 3, subTab?: DesignSubTab) => {
     if (pillar !== 'deal_studio') return false;
@@ -119,28 +150,13 @@ export const AppShell: React.FC<AppShellProps> = ({
         <button
           onClick={() => handleNavClick(() => onNavigatePillar('deal_hub'))}
           className="flex items-center gap-2.5 min-w-0 text-left"
+          title="ATLAS | MDC Configurator"
         >
-          {logoDataUrl ? (
-            <img
-              src={logoDataUrl}
-              alt="App Logo"
-              className="h-8 w-auto bg-white rounded px-1.5 py-0.5 object-contain flex-shrink-0"
-            />
-          ) : (
-            <div className="w-8 h-8 rounded-lg coral-bg flex items-center justify-center font-black text-white text-xs flex-shrink-0">
-              MDC
-            </div>
-          )}
-          {!compact && (
-            <div className="min-w-0">
-              <div className="text-xs font-extrabold text-white truncate leading-tight">
-                AI MDC Studio
-              </div>
-              <div className="text-[10px] text-slate-400 truncate">
-                V13.4 • Saved {lastSavedAt}
-              </div>
-            </div>
-          )}
+          <AtlasMdcLogo
+            compact={compact}
+            theme="dark"
+            subtitle={`V13.5 • Saved ${lastSavedAt}`}
+          />
         </button>
 
         <button
@@ -292,21 +308,75 @@ export const AppShell: React.FC<AppShellProps> = ({
             {!compact && <span className="truncate">Master Catalogs & Racks</span>}
           </button>
         </div>
+
+        <div className="space-y-1">
+          {!compact && (
+            <div className="px-3 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Yantra AI Runtime
+            </div>
+          )}
+          <button
+            onClick={() => handleNavClick(onOpenYantraKosh)}
+            className={navItemClass(false)}
+            title="Yantra Kosh — Model Registry"
+          >
+            <Cpu className="w-4 h-4 flex-shrink-0" />
+            {!compact && <span className="truncate">Yantra Kosh (Models)</span>}
+          </button>
+          <button
+            onClick={() => handleNavClick(onOpenYantraVault)}
+            className={navItemClass(false)}
+            title="Yantra Key Vault"
+          >
+            <KeyRound className="w-4 h-4 flex-shrink-0" />
+            {!compact && (
+              <span className="truncate flex-1 text-left">
+                Key Vault {yantraVaultUnlocked ? '• Open' : '• Locked'}
+              </span>
+            )}
+          </button>
+        </div>
       </div>
 
       <div className="p-2.5 border-t border-white/10 space-y-1.5">
         <button
-          onClick={onGoogleSignIn}
+          onClick={yantraSignedIn ? onYantraSignOut : onOpenYantraAuth}
           className={`w-full flex items-center justify-center gap-2 px-2.5 py-2 rounded-xl text-xs font-bold transition ${
-            driveToken
-              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+            yantraSignedIn
+              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30'
               : 'bg-white/10 hover:bg-white/20 text-slate-200'
           }`}
-          title={driveToken ? `Google Drive: ${driveStatus}` : 'Connect Google Drive'}
+          title={yantraSignedIn ? 'Sign out of Yantra Cloud (locks vault)' : 'Sign in to Google Drive / OneDrive via Yantra'}
         >
-          <Cloud className="w-4 h-4 flex-shrink-0" />
-          {!compact && <span className="truncate">{driveToken ? driveStatus : 'Connect Google Drive'}</span>}
+          {yantraSignedIn ? (
+            <LogOut className="w-4 h-4 flex-shrink-0" />
+          ) : (
+            <Cloud className="w-4 h-4 flex-shrink-0" />
+          )}
+          {!compact && (
+            <span className="truncate">
+              {yantraSignedIn ? 'Sign Out (Yantra)' : 'Cloud Sign In'}
+            </span>
+          )}
         </button>
+
+        {!yantraSignedIn && (
+          <button
+            onClick={onGoogleSignIn}
+            className={`w-full flex items-center justify-center gap-2 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold transition ${
+              driveToken
+                ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                : 'bg-white/5 hover:bg-white/10 text-slate-300'
+            }`}
+            title={driveToken ? `Google Drive: ${driveStatus}` : 'Legacy Drive Picker'}
+          >
+            <Cloud className="w-3.5 h-3.5 flex-shrink-0" />
+            {!compact && (
+              <span className="truncate">{driveToken ? driveStatus : 'Legacy Drive'}</span>
+            )}
+          </button>
+        )}
+
         {!compact && migratedFrom && (
           <div className="text-[10px] text-center text-slate-400 truncate">
             Migrated from {migratedFrom}
@@ -317,9 +387,12 @@ export const AppShell: React.FC<AppShellProps> = ({
   );
 
   return (
-    <div className="min-h-[100dvh] flex bg-[#F4F6FA] text-slate-900">
+    <div
+      className={`min-h-[100dvh] flex transition-colors duration-200 ${activeCanvas.shellBg}`}
+      style={{ fontFamily: ATLAS_TYPOGRAPHY.ui.bodyFont }}
+    >
       <aside
-        className={`hidden lg:flex flex-col bg-[#001F54] text-white flex-shrink-0 sticky top-0 h-[100dvh] transition-all duration-200 border-r border-slate-800 ${
+        className={`hidden lg:flex flex-col flex-shrink-0 sticky top-0 h-[100dvh] transition-all duration-200 border-r ${activeCanvas.railBg} ${
           railCollapsed ? 'w-[68px]' : 'w-[244px]'
         }`}
       >
@@ -328,7 +401,9 @@ export const AppShell: React.FC<AppShellProps> = ({
 
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
-          <div className="w-[270px] max-w-[82vw] bg-[#001F54] text-white h-full shadow-2xl flex flex-col">
+          <div
+            className={`w-[270px] max-w-[82vw] h-full shadow-2xl flex flex-col ${activeCanvas.railBg}`}
+          >
             <div className="flex justify-end p-2 border-b border-white/10">
               <button
                 onClick={() => setMobileMenuOpen(false)}
@@ -348,7 +423,9 @@ export const AppShell: React.FC<AppShellProps> = ({
       )}
 
       <div className="flex-1 min-w-0 flex flex-col min-h-[100dvh]">
-        <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200 px-3 sm:px-5 py-2.5">
+        <header
+          className={`sticky top-0 z-30 backdrop-blur border-b px-3 sm:px-5 py-2.5 ${activeCanvas.headerBg} ${activeCanvas.headerBorder}`}
+        >
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex items-center gap-2 min-w-0">
               <button
@@ -359,23 +436,113 @@ export const AppShell: React.FC<AppShellProps> = ({
                 <Menu className="w-4 h-4" />
               </button>
 
-              <div className="flex items-center gap-2 bg-slate-100 border border-slate-200 rounded-xl px-2.5 py-1.5 min-w-0">
-                <span className="text-[11px] font-bold text-slate-500 hidden sm:inline">Deal:</span>
+              <div
+                className={`flex items-center gap-2 border rounded-xl px-2.5 py-1.5 min-w-0 ${
+                  activeCanvas.isDark
+                    ? 'bg-slate-800/80 border-slate-700'
+                    : 'bg-slate-100 border-slate-200'
+                }`}
+              >
+                <span className="text-[11px] font-bold text-slate-400 hidden sm:inline">Deal:</span>
                 <select
                   value={currentProject.id}
                   onChange={e => onSelectProject(e.target.value)}
-                  className="bg-transparent text-xs font-bold navy-text focus:outline-none max-w-[180px] sm:max-w-[280px] truncate"
+                  className={`bg-transparent text-xs font-bold focus:outline-none max-w-[160px] sm:max-w-[260px] truncate ${
+                    activeCanvas.isDark ? 'text-white' : 'navy-text'
+                  }`}
                 >
                   {projects.map(p => (
-                    <option key={p.id} value={p.id}>
+                    <option key={p.id} value={p.id} className="text-slate-900">
                       {p.name}
                     </option>
                   ))}
                 </select>
               </div>
+
+              {logoDataUrl && (
+                <div
+                  className="hidden xl:inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-white border border-slate-200"
+                  title="Optional Client Logo (kept separate from ATLAS | MDC brand)"
+                >
+                  <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400">
+                    Client
+                  </span>
+                  <img
+                    src={logoDataUrl}
+                    alt="Client Logo"
+                    className="h-5 max-w-[84px] w-auto object-contain"
+                  />
+                </div>
+              )}
             </div>
 
             <div className="flex items-center gap-1.5 text-xs">
+              {/* Corporate Canvas Switcher */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setPaletteMenuOpen(prev => !prev)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition ${
+                    activeCanvas.isDark
+                      ? 'bg-slate-800 border-slate-700 text-slate-100 hover:bg-slate-700'
+                      : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                  }`}
+                  title="Switch Corporate Canvas Theme"
+                >
+                  <Palette className="w-3.5 h-3.5 text-[#FF5539]" />
+                  <span className="hidden md:inline">{activeCanvas.label}</span>
+                </button>
+
+                {paletteMenuOpen && (
+                  <div
+                    className={`absolute right-0 mt-2 w-60 rounded-2xl shadow-xl border p-2 z-50 space-y-1 ${
+                      activeCanvas.isDark
+                        ? 'bg-[#0F172A] border-slate-700 text-slate-100'
+                        : 'bg-white border-slate-200 text-slate-900'
+                    }`}
+                  >
+                    <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      Corporate Canvas
+                    </div>
+                    {CORPORATE_CANVAS_LIST.map(pal => (
+                      <button
+                        key={pal.id}
+                        type="button"
+                        onClick={() => {
+                          onChangeCanvasId(pal.id);
+                          setPaletteMenuOpen(false);
+                        }}
+                        className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition ${
+                          pal.id === canvasId
+                            ? 'bg-[#FF5539]/15 border border-[#FF5539]/40'
+                            : activeCanvas.isDark
+                              ? 'hover:bg-slate-800'
+                              : 'hover:bg-slate-50'
+                        }`}
+                      >
+                        <span
+                          className="w-4 h-4 rounded-full border border-slate-400/50 flex-shrink-0"
+                          style={{ backgroundColor: pal.swatch }}
+                        />
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold truncate">{pal.label}</div>
+                          <div className="text-[10px] text-slate-400 truncate">
+                            {pal.description}
+                          </div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Fixed-width WALLET ▾ Credit Passbook Popover */}
+              <WalletPopover
+                isDark={activeCanvas.isDark}
+                onOpenVault={onOpenYantraVault}
+                onOpenKosh={onOpenYantraKosh}
+              />
+
               {pillar === 'deal_studio' && (
                 <button
                   onClick={onToggleWhatIf}
@@ -401,7 +568,11 @@ export const AppShell: React.FC<AppShellProps> = ({
 
               <button
                 onClick={() => onOpenSaveModal('open')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 font-bold navy-text"
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border font-bold ${
+                  activeCanvas.isDark
+                    ? 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-100'
+                    : 'border-slate-300 bg-white hover:bg-slate-50 navy-text'
+                }`}
               >
                 <FolderOpen className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Open</span>
@@ -418,44 +589,48 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
 
           {pillar === 'deal_studio' && (
-            <div className="mt-2 pt-2 border-t border-slate-100 flex items-center gap-2 sm:gap-4 overflow-x-auto whitespace-nowrap text-[11px]">
+            <div
+              className={`mt-2 pt-2 border-t flex items-center gap-2 sm:gap-4 overflow-x-auto whitespace-nowrap text-[11px] ${
+                activeCanvas.isDark ? 'border-slate-800' : 'border-slate-100'
+              } ${ATLAS_TYPOGRAPHY.ui.numericClass}`}
+            >
               <div className="flex items-center gap-1.5">
                 <span className="text-slate-400 font-semibold">IT Load:</span>
-                <span className="font-black navy-text">
+                <span className={`font-black ${activeCanvas.isDark ? 'text-white' : 'navy-text'}`}>
                   {(eng.totalDesignContKw / 1000).toFixed(2)} MW
                 </span>
                 <span className="text-slate-400">({eng.activeRacks.length} Racks)</span>
               </div>
-              <span className="text-slate-300">|</span>
+              <span className="text-slate-400/50">|</span>
               <div className="flex items-center gap-1.5">
                 <span className="text-slate-400 font-semibold">PUE:</span>
-                <span className="font-black text-slate-800">{eng.pueAnnualized}</span>
+                <span className="font-black">{eng.pueAnnualized}</span>
               </div>
-              <span className="text-slate-300">|</span>
+              <span className="text-slate-400/50">|</span>
               <div className="flex items-center gap-1.5">
                 <span className="text-slate-400 font-semibold">
                   {currentProject.shellArchitecture === 'BnM_Hall' ? 'BnM Bays:' : 'Pods:'}
                 </span>
-                <span className="font-black text-slate-800">
+                <span className="font-black">
                   {eng.pods.length} ({eng.totalCampusOccupiedSqm} m²)
                 </span>
               </div>
-              <span className="text-slate-300">|</span>
+              <span className="text-slate-400/50">|</span>
               <div className="flex items-center gap-1.5">
                 <span className="text-slate-400 font-semibold">MII:</span>
-                <span className="font-black text-emerald-700">{eng.mii.overallMiiPct}%</span>
+                <span className="font-black text-emerald-500">{eng.mii.overallMiiPct}%</span>
               </div>
-              <span className="text-slate-300">|</span>
+              <span className="text-slate-400/50">|</span>
               <div className="flex items-center gap-1.5">
                 <span className="text-slate-400 font-semibold">Pre-Tax CapEx:</span>
                 <span className="font-black text-[#FF5539]">
                   {formatMoney(eng.totals.sellingPreTax, currentProject.currency, standards)}
                 </span>
               </div>
-              <span className="text-slate-300">|</span>
+              <span className="text-slate-400/50">|</span>
               <div className="flex items-center gap-1.5">
                 <span className="text-slate-400 font-semibold">Site:</span>
-                <span className="font-bold text-slate-700">
+                <span className="font-bold">
                   {currentProject.cityQuery} ({currentProject.seismicZone})
                 </span>
               </div>
