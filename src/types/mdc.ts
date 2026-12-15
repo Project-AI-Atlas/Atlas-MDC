@@ -241,6 +241,16 @@ export interface LogisticsOverrides {
   safetyLadders?: number;
 }
 
+export interface DealReviewNote {
+  id: string;
+  stage: 1 | 2 | 3;
+  stageLabel: string;
+  title: string;
+  body: string;
+  sketchDataUrl?: string;
+  updatedAt: string;
+}
+
 export interface ProjectDeal {
   id: string;
   name: string;
@@ -405,6 +415,7 @@ export interface ProjectDeal {
   inlineSkuOverrides?: Record<string, InlineSkuOverride>;
   validationWaivers?: Record<string, ValidationWaiver>;
   firstDraftGeneratedAt?: string;
+  reviewNotes?: DealReviewNote[];
 }
 
 export interface ActiveRackInstance extends RackSku {
