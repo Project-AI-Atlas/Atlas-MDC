@@ -1,6 +1,13 @@
 import React, { useMemo, useState } from 'react';
+import { Cpu, KeyRound, Sparkles } from 'lucide-react';
 import { formatMoney } from '../engine/engineeringEngine';
-import { extractQuotesWithByokGemini } from '../engine/geminiExtractor';
+import { extractQuotesWithYantraCaaS } from '../engine/geminiExtractor';
+import {
+  loadAtlasRoutingGoal,
+  saveAtlasRoutingGoal,
+  yantraVault,
+  type RoutingGoal
+} from '../yantra/yantraClient';
 import {
   generatePartnerRfqCsv,
   mergeSupplyChainWithDedup,
@@ -22,6 +29,9 @@ interface SupplyChainHubProps {
   currentProject: ProjectDeal;
   eng: EngineeringResult;
   standards: MasterStandards;
+  vaultUnlocked?: boolean;
+  onOpenVault?: () => void;
+  onOpenKosh?: () => void;
   onUpdateSupplyIntel: (next: SupplyChainDataset) => void;
 }
 
@@ -30,6 +40,9 @@ export const SupplyChainHub: React.FC<SupplyChainHubProps> = ({
   currentProject,
   eng,
   standards,
+  vaultUnlocked,
+  onOpenVault,
+  onOpenKosh,
   onUpdateSupplyIntel
 }) => {
   const [activeTab, setActiveTab] = useState<'db' | 'placeholders' | 'feedback' | 'byok'>('db');
@@ -38,11 +51,13 @@ export const SupplyChainHub: React.FC<SupplyChainHubProps> = ({
   const [searchText, setSearchText] = useState('');
   const [statusBanner, setStatusBanner] = useState('');
 
-  // BYOK Gemini Quote / Datasheet Extractor state (API key kept in session memory only)
-  const [geminiApiKey, setGeminiApiKey] = useState('');
+  // Multi-model AI Quote / Datasheet Extractor state (Economy / Fast / Studio)
+  const [routingGoal, setRoutingGoal] = useState<RoutingGoal>(() => loadAtlasRoutingGoal());
   const [rawQuoteText, setRawQuoteText] = useState('');
   const [extracting, setExtracting] = useState(false);
   const [extractedPreview, setExtractedPreview] = useState<SupplyChainSku[]>([]);
+  const isVaultOpen =
+    typeof vaultUnlocked === 'boolean' ? vaultUnlocked : yantraVault.isVaultUnlocked();
 
   // New Manual SKU Modal
   const [showAddSku, setShowAddSku] = useState(false);
@@ -211,9 +226,11 @@ export const SupplyChainHub: React.FC<SupplyChainHubProps> = ({
     setExtracting(true);
     setStatusBanner('');
     try {
-      const res = await extractQuotesWithByokGemini(geminiApiKey, rawQuoteText);
+      const res = await extractQuotesWithYantraCaaS(rawQuoteText, { goal: routingGoal });
       setExtractedPreview(res.items);
-      setStatusBanner(`✓ ${res.rawSummary} Review and click "Merge into Supply DB" below.`);
+      setStatusBanner(
+        `✓ ${res.rawSummary} (${res.resolvedModel || routingGoal}) — Review and click "Merge into Supply DB" below.`
+      );
     } catch (err: unknown) {
       setStatusBanner(`⚠ ${(err as Error)?.message || 'Extraction failed.'}`);
     } finally {
@@ -231,7 +248,7 @@ export const SupplyChainHub: React.FC<SupplyChainHubProps> = ({
     });
     setExtractedPreview([]);
     setStatusBanner(
-      `✓ Merged ${extractedPreview.length} BYOK Gemini extracted SKU(s): +${res.addedCount} new, ${res.updatedCount} updated.`
+      `✓ Merged ${extractedPreview.length} AI-extracted SKU(s): +${res.addedCount} new, ${res.updatedCount} updated.`
     );
   };
 
@@ -298,7 +315,7 @@ export const SupplyChainHub: React.FC<SupplyChainHubProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <span className="px-2.5 py-0.5 rounded bg-sky-100 text-sky-950 font-black uppercase text-[10px]">
-              Pillar 03 • India OEM Supply Chain Intelligence & Market-Scout Engine
+              Component 02 • Supply Chain Data Fetch & OEM Intelligence
             </span>
             <h2 className="text-xl font-bold navy-text mt-1">
               Unified OEM SKU Database ({supplyIntel.items?.length || 0} Tier-1 & Tier-2 India SKUs)
@@ -374,7 +391,7 @@ export const SupplyChainHub: React.FC<SupplyChainHubProps> = ({
               activeTab === 'byok' ? 'navy-bg text-white' : 'bg-slate-100 text-slate-700'
             }`}
           >
-            4. BYOK Gemini Quote / Datasheet Extractor
+            4. AI Quote & Datasheet Extractor
           </button>
         </div>
       </div>
@@ -584,40 +601,71 @@ export const SupplyChainHub: React.FC<SupplyChainHubProps> = ({
         </div>
       )}
 
-      {/* TAB 4: OPTIONAL CLIENT-SIDE BYOK GEMINI QUOTE / DATASHEET EXTRACTOR */}
+      {/* TAB 4: MULTI-MODEL AI QUOTE / DATASHEET EXTRACTOR */}
       {activeTab === 'byok' && (
         <div className="bg-white rounded-2xl card-shadow border border-slate-200 p-5 space-y-4">
-          <div>
-            <span className="px-2 py-0.5 rounded bg-purple-100 text-purple-950 font-black uppercase text-[10px]">
-              Optional Client-Side BYOK AI Parser
-            </span>
-            <h3 className="text-base font-bold navy-text mt-1">
-              BYOK Gemini Vendor Quote & Datasheet Extractor
-            </h3>
-            <p className="text-slate-500">
-              Your Gemini API key stays strictly in browser session memory and is never saved to deal JSONs. Extracted SKUs merge through 2-stage vendor/spec deduplication.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <label className="block font-bold text-slate-700 mb-1">Gemini API Key (Session-Only BYOK)</label>
-              <input
-                type="password"
-                value={geminiApiKey}
-                onChange={e => setGeminiApiKey(e.target.value)}
-                placeholder="AIzaSy..."
-                className="w-full border border-slate-300 rounded-lg px-3 py-2 font-mono"
-              />
+              <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-950 font-black uppercase text-[10px]">
+                Multi-Model AI Quote & Datasheet Parser
+              </span>
+              <h3 className="text-base font-bold navy-text mt-1 flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4 coral-text" />
+                <span>AI Vendor Quote & OEM Datasheet Extractor</span>
+              </h3>
+              <p className="text-slate-500">
+                Routes through your encrypted API Key Vault using Economy, Fast, or Studio models and merges via 2-stage deduplication.
+              </p>
             </div>
-            <div className="md:col-span-2 flex items-end">
-              <button
-                onClick={handleRunByokExtractor}
-                disabled={extracting}
-                className="px-4 py-2 rounded-lg navy-bg text-white font-bold"
-              >
-                {extracting ? 'Extracting with Gemini 2.5 Flash...' : '✨ Extract Structured OEM SKUs'}
-              </button>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div className="inline-flex rounded-lg border border-slate-300 bg-slate-50 p-0.5">
+                {(
+                  [
+                    ['cheapest', 'Economy'],
+                    ['fastest', 'Fast'],
+                    ['best_quality', 'Studio']
+                  ] as const
+                ).map(([gId, gLabel]) => (
+                  <button
+                    key={gId}
+                    type="button"
+                    onClick={() => {
+                      setRoutingGoal(gId);
+                      saveAtlasRoutingGoal(gId);
+                    }}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition ${
+                      routingGoal === gId
+                        ? 'coral-bg text-white'
+                        : 'text-slate-600 hover:bg-white'
+                    }`}
+                  >
+                    {gLabel}
+                  </button>
+                ))}
+              </div>
+
+              {onOpenKosh && (
+                <button
+                  type="button"
+                  onClick={onOpenKosh}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-bold navy-text"
+                >
+                  <Cpu className="w-3.5 h-3.5" />
+                  <span>AI Models</span>
+                </button>
+              )}
+
+              {!isVaultOpen && onOpenVault && (
+                <button
+                  type="button"
+                  onClick={onOpenVault}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-100 border border-amber-300 text-amber-950 font-bold"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  <span>Unlock Vault</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -630,8 +678,18 @@ export const SupplyChainHub: React.FC<SupplyChainHubProps> = ({
               value={rawQuoteText}
               onChange={e => setRawQuoteText(e.target.value)}
               placeholder="Paste vendor quote text e.g.: Vertiv Liebert XDU-1350 Liquid-to-Liquid CDU 1350 kW, Landed India Rs. 65,50,000, lead time 10 weeks..."
-              className="w-full border border-slate-300 rounded-lg p-3 font-mono text-xs"
+              className="w-full border border-slate-300 rounded-xl p-3 font-mono text-xs"
             />
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              onClick={handleRunByokExtractor}
+              disabled={extracting}
+              className="px-4 py-2 rounded-xl navy-bg text-white font-bold disabled:opacity-50"
+            >
+              {extracting ? 'Extracting Structured OEM SKUs...' : '✨ Extract Structured OEM SKUs'}
+            </button>
           </div>
 
           {extractedPreview.length > 0 && (

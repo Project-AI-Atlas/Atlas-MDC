@@ -58,7 +58,7 @@ export const DealHub: React.FC<DealHubProps> = ({
       <div className="bg-white rounded-2xl card-shadow border border-slate-200 p-5 flex flex-wrap items-center justify-between gap-4">
         <div>
           <span className="px-2.5 py-0.5 rounded bg-blue-100 text-blue-950 font-black uppercase text-[10px]">
-            Pillar 01 • Deal Hub & Workspace Repository
+            MDC Deals • Workspace Home
           </span>
           <h2 className="text-xl font-bold navy-text mt-1">Customer Deals & Turnkey AI Data Center Proposals</h2>
           <p className="text-xs text-slate-600 mt-0.5">
@@ -67,19 +67,15 @@ export const DealHub: React.FC<DealHubProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <button onClick={onCreateDeal} className="px-4 py-2 rounded-lg coral-bg text-white font-bold shadow">
+          <button onClick={onCreateDeal} className="px-4 py-2 rounded-xl coral-bg text-white font-bold shadow-sm">
             + New Deal
           </button>
           <button
             onClick={() => onOpenSaveModal('open')}
-            className="px-3.5 py-2 rounded-lg navy-bg text-white font-bold"
+            className="px-4 py-2 rounded-xl navy-bg text-white font-bold"
           >
-            📂 Open (Local / Cloud)
+            Open (Cloud / Local)
           </button>
-          <label className="px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-bold navy-text cursor-pointer">
-            ⬆ Import .JSON
-            <input type="file" accept=".json" onChange={onImportLocalFile} className="hidden" />
-          </label>
         </div>
       </div>
 

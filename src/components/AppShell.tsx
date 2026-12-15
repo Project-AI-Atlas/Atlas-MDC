@@ -1,34 +1,27 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
-  ArrowLeft,
   BarChart3,
   Box,
-  Building2,
-  ChevronLeft,
-  ChevronRight,
+  ChevronUp,
   Cpu,
   Database,
   FileOutput,
-  FolderKanban,
   FolderOpen,
-  HardHat,
+  Home,
   Mail,
-  Menu,
-  Network,
   Palette,
+  PenTool,
   Save,
   Settings,
-  ShieldCheck,
   SlidersHorizontal,
-  Truck,
   X,
   Zap
 } from 'lucide-react';
-import { formatMoney } from '../engine/engineeringEngine';
 import type { EngineeringResult, MasterStandards, ProjectDeal } from '../types/mdc';
 import { AtlasMdcLogo } from './AtlasMdcLogo';
 import { WalletPopover } from './WalletPopover';
 import { AccountMenu, type AccountProfile } from './AccountMenu';
+import type { OutputSubView } from './Stage3Outputs';
 import {
   CORPORATE_CANVAS_LIST,
   CORPORATE_CANVAS_PALETTES,
@@ -55,6 +48,7 @@ interface AppShellProps {
   pillar: TopPillar;
   studioStage: 1 | 2 | 3;
   designSubTab: DesignSubTab;
+  outputSubView: OutputSubView;
   projects: ProjectDeal[];
   currentProject: ProjectDeal;
   eng: EngineeringResult;
@@ -74,9 +68,10 @@ interface AppShellProps {
   onSelectProject: (id: string) => void;
   onChangeCanvasId: (id: CorporateCanvasId) => void;
   onNavigatePillar: (pillar: TopPillar) => void;
-  onNavigateStudio: (stage: 1 | 2 | 3, subTab?: DesignSubTab) => void;
+  onNavigateStudio: (stage: 1 | 2 | 3, subTab?: DesignSubTab, outView?: OutputSubView) => void;
   onOpenSaveModal: (mode: 'save' | 'open') => void;
   onOpenEmailModal: () => void;
+  onOpenReviewNotes: () => void;
   onOpenYantraAuth: () => void;
   onOpenYantraVault: () => void;
   onOpenYantraKosh: () => void;
@@ -88,25 +83,41 @@ interface AppShellProps {
 }
 
 const PILLAR_TITLES: Record<TopPillar, string> = {
-  deal_hub: 'Deal Hub',
+  deal_hub: 'Deals Home',
   portfolio: 'Portfolio Cost/MW',
   deal_studio: 'Deal Studio',
-  supply_chain: 'Supply Chain Intelligence',
-  master_crud: 'Master Catalogs & Racks'
+  supply_chain: 'Supply Chain Data',
+  master_crud: 'Master Data Catalogs'
 };
+
+const DESIGN_SUBMENU: { id: DesignSubTab; label: string }[] = [
+  { id: 'container_ws', label: '1. Container & White-Space' },
+  { id: 'civil_plinth', label: '2. Civil, Plinth & BnM' },
+  { id: 'mep_bom', label: '3. MEP Synthesis & BOQ' },
+  { id: 'telecom_mmr', label: '4. Telecom & Carrier MMR' },
+  { id: 'logistics_rigging', label: '5. Logistics & Rigging' },
+  { id: 'validation', label: '6. Validation Gate' }
+];
+
+const OUTPUT_SUBMENU: { id: OutputSubView; label: string }[] = [
+  { id: 'summary_ashrae', label: '1. 15-Point Summary & Climate' },
+  { id: 'cad_8', label: '2. 8 Vector CAD Sheets' },
+  { id: 'studio_3d', label: '3. 360° 3D Studio' },
+  { id: 'equip_schedule', label: '4. Equipment Schedule' },
+  { id: 'boq_readonly', label: '5. Consolidated BOQ & TCO' },
+  { id: 'l1_l5_civil', label: '6. L1–L5 & Unit Datasheets' }
+];
 
 export const AppShell: React.FC<AppShellProps> = ({
   pillar,
   studioStage,
   designSubTab,
+  outputSubView,
   projects,
   currentProject,
   eng,
-  standards,
-  logoDataUrl,
   canvasId,
   lastSavedAt,
-  migratedFrom,
   yantraSignedIn,
   yantraVaultUnlocked,
   accountProfile,
@@ -119,6 +130,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   onNavigateStudio,
   onOpenSaveModal,
   onOpenEmailModal,
+  onOpenReviewNotes,
   onOpenYantraAuth,
   onOpenYantraVault,
   onOpenYantraKosh,
@@ -127,466 +139,144 @@ export const AppShell: React.FC<AppShellProps> = ({
   onDismissToast,
   children
 }) => {
-  const [railCollapsed, setRailCollapsed] = useState(false);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [paletteMenuOpen, setPaletteMenuOpen] = useState(false);
+  const [popMenuStage, setPopMenuStage] = useState<1 | 2 | 3 | null>(null);
+  const paletteRef = useRef<HTMLDivElement | null>(null);
+  const bottomPopRef = useRef<HTMLDivElement | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressTriggeredRef = useRef<boolean>(false);
 
-  const activeCanvas = CORPORATE_CANVAS_PALETTES[canvasId] || CORPORATE_CANVAS_PALETTES.executive_white;
+  const activeCanvas =
+    CORPORATE_CANVAS_PALETTES[canvasId] || CORPORATE_CANVAS_PALETTES.executive_white;
 
-  const isStudioItemActive = (stage: 1 | 2 | 3, subTab?: DesignSubTab) => {
-    if (pillar !== 'deal_studio') return false;
-    if (studioStage !== stage) return false;
-    if (stage === 2 && subTab) return designSubTab === subTab;
-    return true;
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (paletteRef.current && !paletteRef.current.contains(e.target as Node)) {
+        setPaletteMenuOpen(false);
+      }
+      if (bottomPopRef.current && !bottomPopRef.current.contains(e.target as Node)) {
+        setPopMenuStage(null);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, []);
+
+  const startLongPress = (stage: 1 | 2 | 3) => {
+    longPressTriggeredRef.current = false;
+    if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTriggeredRef.current = true;
+      setPopMenuStage(prev => (prev === stage ? null : stage));
+    }, 420);
   };
 
-  const handleNavClick = (action: () => void) => {
-    action();
-    setMobileMenuOpen(false);
+  const cancelLongPress = () => {
+    if (longPressTimerRef.current) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
   };
 
-  const navItemClass = (active: boolean) =>
-    `w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold transition ${
-      active
-        ? 'bg-[#FF5539] text-white shadow-sm'
-        : 'text-slate-300 hover:bg-white/10 hover:text-white'
-    }`;
+  const handleDealStepTap = (stage: 1 | 2 | 3) => {
+    if (longPressTriggeredRef.current) {
+      longPressTriggeredRef.current = false;
+      return;
+    }
+    setPopMenuStage(null);
+    onNavigateStudio(stage);
+  };
 
-  const renderRailContents = (compact: boolean) => (
-    <div className="flex flex-col h-full">
-      <div className="px-3.5 py-3.5 border-b border-white/10 flex items-center justify-between gap-2">
-        <button
-          onClick={() => handleNavClick(() => onNavigatePillar('deal_hub'))}
-          className="flex items-center gap-2.5 min-w-0 text-left"
-          title="ATLAS | MDC Configurator"
-        >
-          <AtlasMdcLogo
-            compact={compact}
-            theme="dark"
-            subtitle={`V13.5 • Saved ${lastSavedAt}`}
-          />
-        </button>
-
-        <button
-          onClick={() => setRailCollapsed(prev => !prev)}
-          className="hidden lg:flex items-center justify-center w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 text-slate-200 flex-shrink-0"
-          title={compact ? 'Expand sidebar' : 'Collapse sidebar'}
-        >
-          {compact ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
-        </button>
-      </div>
-
-      <div className="flex-1 overflow-y-auto px-2.5 py-3 space-y-4">
-        <div className="space-y-1">
-          {!compact && (
-            <div className="px-3 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              Workspace
-            </div>
-          )}
-          <button
-            onClick={() => handleNavClick(() => onNavigatePillar('deal_hub'))}
-            className={navItemClass(pillar === 'deal_hub')}
-            title="Deal Hub"
-          >
-            <FolderKanban className="w-4 h-4 flex-shrink-0" />
-            {!compact && <span className="truncate">Deal Hub ({projects.length})</span>}
-          </button>
-          <button
-            onClick={() => handleNavClick(() => onNavigatePillar('portfolio'))}
-            className={navItemClass(pillar === 'portfolio')}
-            title="Portfolio & Cost/MW Analyzer"
-          >
-            <BarChart3 className="w-4 h-4 flex-shrink-0" />
-            {!compact && <span className="truncate">Portfolio Cost/MW</span>}
-          </button>
-        </div>
-
-        <div className="space-y-1">
-          {!compact && (
-            <div className="px-3 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              Deal Engineering
-            </div>
-          )}
-          <button
-            onClick={() => handleNavClick(() => onNavigateStudio(1))}
-            className={navItemClass(isStudioItemActive(1))}
-            title="Requirements Wizard (Site, Thermal & Racks)"
-          >
-            <SlidersHorizontal className="w-4 h-4 flex-shrink-0" />
-            {!compact && <span className="truncate">1. Requirements Wizard</span>}
-          </button>
-
-          <button
-            onClick={() => handleNavClick(() => onNavigateStudio(2, 'container_ws'))}
-            className={navItemClass(isStudioItemActive(2, 'container_ws'))}
-            title="Container, White-Space & Branding"
-          >
-            <Box className="w-4 h-4 flex-shrink-0" />
-            {!compact && <span className="truncate">2. Container & White-Space</span>}
-          </button>
-
-          <button
-            onClick={() => handleNavClick(() => onNavigateStudio(2, 'civil_plinth'))}
-            className={navItemClass(isStudioItemActive(2, 'civil_plinth'))}
-            title="Civil, Plinth & BnM Engineering"
-          >
-            <HardHat className="w-4 h-4 flex-shrink-0" />
-            {!compact && <span className="truncate">3. Civil, Plinth & BnM</span>}
-          </button>
-
-          <button
-            onClick={() => handleNavClick(() => onNavigateStudio(2, 'mep_bom'))}
-            className={navItemClass(isStudioItemActive(2, 'mep_bom'))}
-            title="Yard MEP Synthesis & BOQ"
-          >
-            <Building2 className="w-4 h-4 flex-shrink-0" />
-            {!compact && (
-              <span className="truncate flex-1 text-left">4. MEP Synthesis & BOQ</span>
-            )}
-            {!compact && eng.dealPlaceholders.length > 0 && (
-              <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[9px] font-black">
-                {eng.dealPlaceholders.length}
-              </span>
-            )}
-          </button>
-
-          <button
-            onClick={() => handleNavClick(() => onNavigateStudio(2, 'telecom_mmr'))}
-            className={navItemClass(isStudioItemActive(2, 'telecom_mmr'))}
-            title="Telecom & Carrier MMR"
-          >
-            <Network className="w-4 h-4 flex-shrink-0" />
-            {!compact && <span className="truncate">5. Telecom & MMR</span>}
-          </button>
-
-          <button
-            onClick={() => handleNavClick(() => onNavigateStudio(2, 'logistics_rigging'))}
-            className={navItemClass(isStudioItemActive(2, 'logistics_rigging'))}
-            title="Logistics & Heavy-Lift Rigging"
-          >
-            <Truck className="w-4 h-4 flex-shrink-0" />
-            {!compact && <span className="truncate">6. Logistics & Rigging</span>}
-          </button>
-
-          <button
-            onClick={() => handleNavClick(() => onNavigateStudio(2, 'validation'))}
-            className={navItemClass(isStudioItemActive(2, 'validation'))}
-            title="Soft Validation Gate"
-          >
-            <ShieldCheck className="w-4 h-4 flex-shrink-0" />
-            {!compact && <span className="truncate flex-1 text-left">7. Validation Gate</span>}
-            {!compact && eng.unwaivedFailCount > 0 && (
-              <span className="px-1.5 py-0.5 rounded bg-red-500 text-white text-[9px] font-black">
-                {eng.unwaivedFailCount}
-              </span>
-            )}
-          </button>
-
-          <button
-            onClick={() => handleNavClick(() => onNavigateStudio(3))}
-            className={navItemClass(isStudioItemActive(3))}
-            title="Stage 3: Outputs, 360° 3D, 8 CAD & PPTX"
-          >
-            <FileOutput className="w-4 h-4 flex-shrink-0" />
-            {!compact && <span className="truncate">8. Outputs, 3D & 8 CAD</span>}
-          </button>
-        </div>
-
-        <div className="space-y-1">
-          {!compact && (
-            <div className="px-3 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              Catalogs & Intel
-            </div>
-          )}
-          <button
-            onClick={() => handleNavClick(() => onNavigatePillar('supply_chain'))}
-            className={navItemClass(pillar === 'supply_chain')}
-            title="India OEM Supply Chain Intelligence"
-          >
-            <Database className="w-4 h-4 flex-shrink-0" />
-            {!compact && <span className="truncate">Supply Chain Intel</span>}
-          </button>
-
-          <button
-            onClick={() => handleNavClick(() => onNavigatePillar('master_crud'))}
-            className={navItemClass(pillar === 'master_crud')}
-            title="Master Standards, Racks & Containers CRUD"
-          >
-            <Settings className="w-4 h-4 flex-shrink-0" />
-            {!compact && <span className="truncate">Master Catalogs & Racks</span>}
-          </button>
-        </div>
-      </div>
-
-      {!compact && migratedFrom && (
-        <div className="p-2.5 border-t border-white/10">
-          <div className="text-[10px] text-center text-slate-400 truncate">
-            Migrated from {migratedFrom}
-          </div>
-        </div>
-      )}
-    </div>
-  );
+  const noteCount = currentProject.reviewNotes?.length || 0;
 
   return (
     <div
-      className={`min-h-[100dvh] flex transition-colors duration-200 ${activeCanvas.shellBg}`}
+      className={`min-h-[100dvh] flex flex-col transition-colors duration-200 ${activeCanvas.shellBg}`}
       style={{ fontFamily: ATLAS_TYPOGRAPHY.ui.bodyFont }}
     >
-      <aside
-        className={`hidden lg:flex flex-col flex-shrink-0 sticky top-0 h-[100dvh] transition-all duration-200 border-r ${activeCanvas.railBg} ${
-          railCollapsed ? 'w-[68px]' : 'w-[244px]'
-        }`}
+      {/* TOP HEADER: Left = Logo & Context | Right = App-Level Utility Bar */}
+      <header
+        className={`sticky top-0 z-30 backdrop-blur border-b px-3 sm:px-5 py-2.5 ${activeCanvas.headerBg} ${activeCanvas.headerBorder}`}
       >
-        {renderRailContents(railCollapsed)}
-      </aside>
+        <div className="max-w-[1600px] mx-auto flex items-center justify-between gap-2">
+          {/* LEFT: MDC Brand + Active Context */}
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => onNavigatePillar('deal_hub')}
+              className="flex items-center gap-2 text-left flex-shrink-0"
+              title={`MDC Studio • Saved ${lastSavedAt}`}
+            >
+              <AtlasMdcLogo compact={false} theme={activeCanvas.isDark ? 'dark' : 'light'} />
+            </button>
 
-      {mobileMenuOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex">
-          <div
-            className={`w-[270px] max-w-[82vw] h-full shadow-2xl flex flex-col ${activeCanvas.railBg}`}
-          >
-            <div className="flex justify-end p-2 border-b border-white/10">
-              <button
-                onClick={() => setMobileMenuOpen(false)}
-                className="p-1.5 rounded-lg bg-white/10 text-white"
-                aria-label="Close navigation menu"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="flex-1 overflow-y-auto">{renderRailContents(false)}</div>
-          </div>
-          <div
-            className="flex-1 bg-slate-950/60"
-            onClick={() => setMobileMenuOpen(false)}
-          />
-        </div>
-      )}
+            <span className="h-5 w-px bg-slate-300/60 hidden sm:inline-block" />
 
-      <div className="flex-1 min-w-0 flex flex-col min-h-[100dvh]">
-        <header
-          className={`sticky top-0 z-30 backdrop-blur border-b px-3 sm:px-5 py-2.5 ${activeCanvas.headerBg} ${activeCanvas.headerBorder}`}
-        >
-          {/* ROW 1: App-Level Header (Always Consistent: Context on Left, Global Utility on Right) */}
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <button
-                onClick={() => setMobileMenuOpen(true)}
-                className="lg:hidden p-2 rounded-lg border border-slate-300 bg-slate-50 text-slate-700 flex-shrink-0"
-                aria-label="Open navigation menu"
-              >
-                <Menu className="w-4 h-4" />
-              </button>
-
-              {pillar === 'deal_studio' ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => onNavigatePillar('deal_hub')}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs font-bold transition flex-shrink-0 ${
-                      activeCanvas.isDark
-                        ? 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200'
-                        : 'border-slate-300 bg-white hover:bg-slate-50 text-slate-700'
-                    }`}
-                    title="Back to Deal Hub"
-                  >
-                    <ArrowLeft className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Deals</span>
-                  </button>
-
-                  <div
-                    className={`flex items-center gap-2 border rounded-xl px-2.5 py-1.5 min-w-0 ${
-                      activeCanvas.isDark
-                        ? 'bg-slate-800/80 border-slate-700'
-                        : 'bg-slate-100 border-slate-200'
-                    }`}
-                  >
-                    <select
-                      value={currentProject.id}
-                      onChange={e => onSelectProject(e.target.value)}
-                      className={`bg-transparent text-xs font-bold focus:outline-none max-w-[140px] sm:max-w-[240px] truncate ${
-                        activeCanvas.isDark ? 'text-white' : 'navy-text'
-                      }`}
-                    >
-                      {projects.map(p => (
-                        <option key={p.id} value={p.id} className="text-slate-900">
-                          {p.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {isDirty && (
-                    <span
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-extrabold flex-shrink-0"
-                      title="You have unsaved changes in this deal"
-                    >
-                      <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                      Unsaved
-                    </span>
-                  )}
-                </>
-              ) : (
-                <h1
-                  className={`text-sm sm:text-base font-black tracking-tight truncate ${
-                    activeCanvas.isDark ? 'text-white' : 'text-[#002870]'
-                  }`}
-                  style={{ fontFamily: ATLAS_TYPOGRAPHY.ui.displayFont }}
-                >
-                  {PILLAR_TITLES[pillar]}
-                </h1>
-              )}
-            </div>
-
-            {/* App-Level Utility Bar (Always Top-Right: Easel, AI Models, WALLET, DP / Sign In) */}
-            <div className="flex items-center gap-1.5 text-xs flex-shrink-0">
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => setPaletteMenuOpen(prev => !prev)}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition ${
+            {pillar === 'deal_studio' ? (
+              <div className="flex items-center gap-1.5 min-w-0">
+                <div
+                  className={`flex items-center border rounded-xl px-2.5 py-1 min-w-0 ${
                     activeCanvas.isDark
-                      ? 'bg-slate-800 border-slate-700 text-slate-100 hover:bg-slate-700'
-                      : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                      ? 'bg-slate-800/80 border-slate-700'
+                      : 'bg-slate-100 border-slate-200'
                   }`}
-                  title={`Theme Palette: ${activeCanvas.label}`}
                 >
-                  <Palette className="w-3.5 h-3.5 coral-text" />
-                  <span className="hidden xl:inline">{activeCanvas.label}</span>
-                </button>
-
-                {paletteMenuOpen && (
-                  <div
-                    className={`absolute right-0 mt-2 w-64 max-w-[calc(100vw-1.5rem)] rounded-2xl shadow-xl border p-2 z-50 space-y-1 ${
-                      activeCanvas.isDark
-                        ? 'bg-[#0F172A] border-slate-700 text-slate-100'
-                        : 'bg-white border-slate-200 text-slate-900'
+                  <select
+                    value={currentProject.id}
+                    onChange={e => onSelectProject(e.target.value)}
+                    className={`bg-transparent text-xs font-bold focus:outline-none max-w-[130px] sm:max-w-[230px] truncate ${
+                      activeCanvas.isDark ? 'text-white' : 'navy-text'
                     }`}
                   >
-                    <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                      Corporate Palette
-                    </div>
-                    {CORPORATE_CANVAS_LIST.map(pal => (
-                      <button
-                        key={pal.id}
-                        type="button"
-                        onClick={() => {
-                          onChangeCanvasId(pal.id);
-                          setPaletteMenuOpen(false);
-                        }}
-                        className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition ${
-                          pal.id === canvasId
-                            ? 'bg-[#FF5539]/15 border border-[#FF5539]/40'
-                            : activeCanvas.isDark
-                              ? 'hover:bg-slate-800'
-                              : 'hover:bg-slate-50'
-                        }`}
-                      >
-                        <span
-                          className="w-4 h-4 rounded-full border border-slate-400/50 flex-shrink-0"
-                          style={{ backgroundColor: pal.swatch }}
-                        />
-                        <div className="min-w-0">
-                          <div className="text-xs font-bold truncate">{pal.label}</div>
-                          <div className="text-[10px] text-slate-400 truncate">
-                            {pal.description}
-                          </div>
-                        </div>
-                      </button>
+                    {projects.map(p => (
+                      <option key={p.id} value={p.id} className="text-slate-900">
+                        {p.name}
+                      </option>
                     ))}
-                  </div>
+                  </select>
+                </div>
+
+                {isDirty && (
+                  <span
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-extrabold flex-shrink-0"
+                    title="Unsaved changes in active deal"
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                    <span className="hidden md:inline">Unsaved</span>
+                  </span>
                 )}
               </div>
-
-              <button
-                type="button"
-                onClick={onOpenYantraKosh}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition ${
-                  activeCanvas.isDark
-                    ? 'bg-slate-800 border-slate-700 text-slate-100 hover:bg-slate-700'
-                    : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+            ) : (
+              <span
+                className={`text-xs sm:text-sm font-black tracking-tight truncate hidden sm:inline ${
+                  activeCanvas.isDark ? 'text-slate-200' : 'navy-text'
                 }`}
-                title="AI Models & Routing Registry"
               >
-                <Cpu className="w-3.5 h-3.5 text-[#1C38F5]" />
-                <span className="hidden md:inline">AI Models</span>
-              </button>
-
-              <WalletPopover
-                isDark={activeCanvas.isDark}
-                onOpenVault={onOpenYantraVault}
-                onOpenKosh={onOpenYantraKosh}
-              />
-
-              <AccountMenu
-                signedIn={yantraSignedIn}
-                vaultUnlocked={yantraVaultUnlocked}
-                profile={accountProfile}
-                isDark={activeCanvas.isDark}
-                onSignIn={onOpenYantraAuth}
-                onSignOut={onYantraSignOut}
-                onOpenKosh={onOpenYantraKosh}
-                onOpenVault={onOpenYantraVault}
-              />
-            </div>
+                {PILLAR_TITLES[pillar]}
+              </span>
+            )}
           </div>
 
-          {/* ROW 2: Deal-Level Toolbar & Live Telemetry (Strictly inside Deal Studio only) */}
-          {pillar === 'deal_studio' && (
-            <div
-              className={`mt-2 pt-2 border-t flex flex-wrap items-center justify-between gap-2 text-[11px] ${
-                activeCanvas.isDark ? 'border-slate-800' : 'border-slate-100'
-              }`}
-            >
-              <div
-                className={`flex items-center gap-2 sm:gap-3 overflow-x-auto whitespace-nowrap ${ATLAS_TYPOGRAPHY.ui.numericClass}`}
-              >
-                <div className="flex items-center gap-1">
-                  <span className="text-slate-400 font-semibold">IT Load:</span>
-                  <span className={`font-black ${activeCanvas.isDark ? 'text-white' : 'navy-text'}`}>
-                    {(eng.totalDesignContKw / 1000).toFixed(2)} MW
-                  </span>
-                </div>
-                <span className="text-slate-400/50">|</span>
-                <div className="flex items-center gap-1">
-                  <span className="text-slate-400 font-semibold">PUE:</span>
-                  <span className="font-black">{eng.pueAnnualized}</span>
-                </div>
-                <span className="text-slate-400/50">|</span>
-                <div className="flex items-center gap-1">
-                  <span className="text-slate-400 font-semibold">
-                    {currentProject.shellArchitecture === 'BnM_Hall' ? 'Bays:' : 'Pods:'}
-                  </span>
-                  <span className="font-black">
-                    {eng.pods.length} ({eng.totalCampusOccupiedSqm} m²)
-                  </span>
-                </div>
-                <span className="text-slate-400/50">|</span>
-                <div className="flex items-center gap-1">
-                  <span className="text-slate-400 font-semibold">Pre-Tax:</span>
-                  <span className="font-black coral-text">
-                    {formatMoney(eng.totals.sellingPreTax, currentProject.currency, standards)}
-                  </span>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-1.5 flex-shrink-0">
+          {/* RIGHT: Deal Quick Actions (when in Deal) + Component 4 Global App Controls */}
+          <div className="flex items-center gap-1.5 text-xs flex-shrink-0">
+            {pillar === 'deal_studio' && (
+              <div className="hidden lg:flex items-center gap-1.5 mr-1 pr-2 border-r border-slate-300/60">
                 <button
                   onClick={onToggleWhatIf}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold border transition ${
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl font-bold border transition ${
                     whatIfOpen
                       ? 'coral-bg text-white border-transparent'
                       : 'bg-amber-50 hover:bg-amber-100 text-amber-950 border-amber-300'
                   }`}
+                  title="Quick What-If Simulator"
                 >
                   <Zap className="w-3.5 h-3.5" />
-                  <span>{whatIfOpen ? 'Hide What-If' : 'What-If'}</span>
+                  <span>What-If</span>
                 </button>
 
                 <button
                   onClick={onOpenEmailModal}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-orange-300 bg-orange-50 hover:bg-orange-100 font-bold text-orange-950"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-orange-300 bg-orange-50 hover:bg-orange-100 font-bold text-orange-950"
                   title="Email Proposal Pack"
                 >
                   <Mail className="w-3.5 h-3.5" />
@@ -595,7 +285,7 @@ export const AppShell: React.FC<AppShellProps> = ({
 
                 <button
                   onClick={() => onOpenSaveModal('open')}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border font-bold ${
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border font-bold ${
                     activeCanvas.isDark
                       ? 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-100'
                       : 'border-slate-300 bg-white hover:bg-slate-50 navy-text'
@@ -607,69 +297,368 @@ export const AppShell: React.FC<AppShellProps> = ({
 
                 <button
                   onClick={() => onOpenSaveModal('save')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg navy-bg hover:opacity-95 text-white font-bold"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl navy-bg hover:opacity-95 text-white font-bold"
                 >
                   <Save className="w-3.5 h-3.5" />
                   <span>Save</span>
                 </button>
               </div>
+            )}
+
+            {/* Easel Full-Palette Switcher */}
+            <div ref={paletteRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setPaletteMenuOpen(prev => !prev)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition ${
+                  activeCanvas.isDark
+                    ? 'bg-slate-800 border-slate-700 text-slate-100 hover:bg-slate-700'
+                    : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                }`}
+                title={`Palette: ${activeCanvas.label}`}
+              >
+                <Palette className="w-3.5 h-3.5 coral-text" />
+                <span className="hidden xl:inline">{activeCanvas.label}</span>
+              </button>
+
+              {paletteMenuOpen && (
+                <div
+                  className={`absolute right-0 mt-2 w-64 max-w-[calc(100vw-1.5rem)] rounded-2xl shadow-2xl border p-2 z-50 space-y-1 ${
+                    activeCanvas.isDark
+                      ? 'bg-[#0F172A] border-slate-700 text-slate-100'
+                      : 'bg-white border-slate-200 text-slate-900'
+                  }`}
+                >
+                  <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    MDC Workspace Palette
+                  </div>
+                  {CORPORATE_CANVAS_LIST.map(pal => (
+                    <button
+                      key={pal.id}
+                      type="button"
+                      onClick={() => {
+                        onChangeCanvasId(pal.id);
+                        setPaletteMenuOpen(false);
+                      }}
+                      className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition ${
+                        pal.id === canvasId
+                          ? 'bg-[#FF5539]/15 border border-[#FF5539]/40'
+                          : activeCanvas.isDark
+                            ? 'hover:bg-slate-800'
+                            : 'hover:bg-slate-50'
+                      }`}
+                    >
+                      <span
+                        className="w-4 h-4 rounded-full border border-slate-400/50 flex-shrink-0"
+                        style={{ backgroundColor: pal.swatch }}
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold truncate">{pal.label}</div>
+                        <div className="text-[10px] text-slate-400 truncate">
+                          {pal.description}
+                        </div>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
+
+            {/* AI Models */}
+            <button
+              type="button"
+              onClick={onOpenYantraKosh}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition ${
+                activeCanvas.isDark
+                  ? 'bg-slate-800 border-slate-700 text-slate-100 hover:bg-slate-700'
+                  : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+              }`}
+              title="AI Models & Economy / Fast / Studio Routing"
+            >
+              <Cpu className="w-3.5 h-3.5 text-[#1C38F5]" />
+              <span className="hidden md:inline">AI Models</span>
+            </button>
+
+            {/* Wallet Passbook */}
+            <WalletPopover
+              isDark={activeCanvas.isDark}
+              onOpenVault={onOpenYantraVault}
+              onOpenKosh={onOpenYantraKosh}
+            />
+
+            {/* DP + Account Menu (Sign In / Sign Out) */}
+            <AccountMenu
+              signedIn={yantraSignedIn}
+              vaultUnlocked={yantraVaultUnlocked}
+              profile={accountProfile}
+              isDark={activeCanvas.isDark}
+              onSignIn={onOpenYantraAuth}
+              onSignOut={onYantraSignOut}
+              onOpenKosh={onOpenYantraKosh}
+              onOpenVault={onOpenYantraVault}
+            />
+          </div>
+        </div>
+
+        {/* Compact Mobile/Tablet Deal Action Strip (only on <lg screens inside Deal Studio) */}
+        {pillar === 'deal_studio' && (
+          <div className="lg:hidden mt-2 pt-2 border-t border-slate-200/60 flex items-center justify-between gap-1.5 text-[11px]">
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={onToggleWhatIf}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold border ${
+                  whatIfOpen
+                    ? 'coral-bg text-white border-transparent'
+                    : 'bg-amber-50 text-amber-950 border-amber-300'
+                }`}
+              >
+                <Zap className="w-3 h-3" />
+                <span>What-If</span>
+              </button>
+              <button
+                onClick={onOpenReviewNotes}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-slate-800 font-bold"
+              >
+                <PenTool className="w-3 h-3 coral-text" />
+                <span>Notes{noteCount > 0 ? ` (${noteCount})` : ''}</span>
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={onOpenEmailModal}
+                className="px-2.5 py-1 rounded-lg border border-orange-300 bg-orange-50 text-orange-950 font-bold"
+              >
+                Email
+              </button>
+              <button
+                onClick={() => onOpenSaveModal('open')}
+                className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-slate-800 font-bold"
+              >
+                Open
+              </button>
+              <button
+                onClick={() => onOpenSaveModal('save')}
+                className="px-2.5 py-1 rounded-lg navy-bg text-white font-bold"
+              >
+                Save
+              </button>
+            </div>
+          </div>
+        )}
+      </header>
+
+      {/* MAIN WORKSPACE */}
+      <main className="flex-1 p-3 sm:p-5 pb-24 max-w-[1600px] w-full mx-auto">
+        {children}
+      </main>
+
+      {/* UNIFIED LIGHTWEIGHT BOTTOM NAVIGATION BAR (Context-Aware: App Level vs. Individual Deal Level) */}
+      <div
+        ref={bottomPopRef}
+        className="fixed bottom-0 inset-x-0 z-40 pointer-events-none flex flex-col items-center pb-2 px-2"
+      >
+        {/* Long-Press / Chevron Sub-Menu Popover for Deal Stages */}
+        {pillar === 'deal_studio' && popMenuStage !== null && (
+          <div className="pointer-events-auto mb-2 w-72 max-w-[calc(100vw-1.5rem)] rounded-2xl shadow-2xl border border-slate-200 bg-white text-slate-900 p-2 space-y-1">
+            <div className="px-2.5 py-1 flex items-center justify-between border-b border-slate-100">
+              <span className="text-[10px] font-black uppercase tracking-wider coral-text">
+                {popMenuStage === 1 && '1. Input Wizard Sections'}
+                {popMenuStage === 2 && '2. Design Engineering Modules'}
+                {popMenuStage === 3 && '3. Output Views & Deliverables'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPopMenuStage(null)}
+                className="text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {popMenuStage === 1 && (
+              <div className="space-y-0.5 text-xs">
+                {[
+                  '1. Mandate & Site Climate',
+                  '2. Thermal & Rack Mix',
+                  '3. Container / Hall Baseline',
+                  '4. Plot, Tier & AMC'
+                ].map(lbl => (
+                  <button
+                    key={lbl}
+                    type="button"
+                    onClick={() => {
+                      onNavigateStudio(1);
+                      setPopMenuStage(null);
+                    }}
+                    className="w-full text-left px-3 py-2 rounded-xl font-bold hover:bg-slate-100 text-slate-800"
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {popMenuStage === 2 && (
+              <div className="space-y-0.5 text-xs">
+                {DESIGN_SUBMENU.map(item => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      onNavigateStudio(2, item.id);
+                      setPopMenuStage(null);
+                    }}
+                    className={`w-full text-left px-3 py-2 rounded-xl font-bold flex items-center justify-between ${
+                      studioStage === 2 && designSubTab === item.id
+                        ? 'coral-bg text-white'
+                        : 'hover:bg-slate-100 text-slate-800'
+                    }`}
+                  >
+                    <span>{item.label}</span>
+                    {item.id === 'mep_bom' && eng.dealPlaceholders.length > 0 && (
+                      <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[10px] font-black">
+                        {eng.dealPlaceholders.length} PH
+                      </span>
+                    )}
+                    {item.id === 'validation' && eng.unwaivedFailCount > 0 && (
+                      <span className="px-1.5 py-0.5 rounded bg-red-500 text-white text-[10px] font-black">
+                        {eng.unwaivedFailCount}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {popMenuStage === 3 && (
+              <div className="space-y-0.5 text-xs">
+                {OUTPUT_SUBMENU.map(item => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      onNavigateStudio(3, undefined, item.id);
+                      setPopMenuStage(null);
+                    }}
+                    className={`w-full text-left px-3 py-2 rounded-xl font-bold ${
+                      studioStage === 3 && outputSubView === item.id
+                        ? 'coral-bg text-white'
+                        : 'hover:bg-slate-100 text-slate-800'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Docked Pill Bar (Adopts Palette Rail Shading!) */}
+        <nav className="pointer-events-auto mdc-rail-surface backdrop-blur-md shadow-2xl border rounded-2xl px-2 py-1.5 flex items-center gap-1 sm:gap-2 max-w-full">
+          {pillar !== 'deal_studio' ? (
+            /* APP-LEVEL MODE: 4 Clear Components (Home Deals · Portfolio · Supply Chain · Master Data) */
+            <>
+              {(
+                [
+                  ['deal_hub', 'Home', Home],
+                  ['portfolio', 'Portfolio', BarChart3],
+                  ['supply_chain', 'Supply Chain', Database],
+                  ['master_crud', 'Master Data', Settings]
+                ] as const
+              ).map(([id, label, Icon]) => {
+                const active = pillar === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => onNavigatePillar(id)}
+                    className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-extrabold transition ${
+                      active
+                        ? 'coral-bg text-white shadow-sm'
+                        : 'opacity-80 hover:opacity-100 hover:bg-black/10'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 flex-shrink-0" />
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+            </>
+          ) : (
+            /* INDIVIDUAL DEAL MODE: [Home] | [1. Input ▴] · [2. Design ▴] · [3. Output ▴] */
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setPopMenuStage(null);
+                  onNavigatePillar('deal_hub');
+                }}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-extrabold opacity-85 hover:opacity-100 hover:bg-black/10 transition"
+                title="Back to Home (All Deals)"
+              >
+                <Home className="w-4 h-4 flex-shrink-0" />
+                <span className="hidden sm:inline">Home</span>
+              </button>
+
+              <span className="h-5 w-px bg-current opacity-20 mx-0.5" />
+
+              {(
+                [
+                  [1, '1. Input', SlidersHorizontal],
+                  [2, '2. Design', Box],
+                  [3, '3. Output', FileOutput]
+                ] as const
+              ).map(([stNum, label, Icon]) => {
+                const active = studioStage === stNum;
+                return (
+                  <div key={stNum} className="flex items-center rounded-xl overflow-hidden">
+                    <button
+                      type="button"
+                      onPointerDown={() => startLongPress(stNum)}
+                      onPointerUp={cancelLongPress}
+                      onPointerLeave={cancelLongPress}
+                      onClick={() => handleDealStepTap(stNum)}
+                      className={`flex items-center gap-1.5 pl-3 pr-2 py-2 text-xs font-extrabold transition select-none ${
+                        active
+                          ? 'coral-bg text-white'
+                          : 'opacity-85 hover:opacity-100 hover:bg-black/10'
+                      }`}
+                      title={`${label} (Long-press or click ▴ for sub-menu)`}
+                    >
+                      <Icon className="w-4 h-4 flex-shrink-0" />
+                      <span>{label}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPopMenuStage(prev => (prev === stNum ? null : stNum))
+                      }
+                      className={`pr-2 pl-1 py-2 text-xs transition ${
+                        active
+                          ? 'coral-bg text-white border-l border-white/20'
+                          : 'opacity-70 hover:opacity-100 hover:bg-black/10'
+                      }`}
+                      title={`Open ${label} menu`}
+                    >
+                      <ChevronUp
+                        className={`w-3.5 h-3.5 transition-transform ${
+                          popMenuStage === stNum ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+                  </div>
+                );
+              })}
+            </>
           )}
-        </header>
-
-        <main className="flex-1 p-3 sm:p-5 pb-20 lg:pb-6 max-w-[1600px] w-full mx-auto">
-          {children}
-        </main>
-
-        <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 px-2 py-1.5 grid grid-cols-5 gap-1 text-[10px] font-bold">
-          <button
-            onClick={() => onNavigatePillar('deal_hub')}
-            className={`flex flex-col items-center py-1 rounded-lg ${
-              pillar === 'deal_hub' ? 'text-[#FF5539] bg-orange-50' : 'text-slate-600'
-            }`}
-          >
-            <FolderKanban className="w-4 h-4 mb-0.5" />
-            Deals
-          </button>
-          <button
-            onClick={() => onNavigateStudio(1)}
-            className={`flex flex-col items-center py-1 rounded-lg ${
-              isStudioItemActive(1) ? 'text-[#FF5539] bg-orange-50' : 'text-slate-600'
-            }`}
-          >
-            <SlidersHorizontal className="w-4 h-4 mb-0.5" />
-            Wizard
-          </button>
-          <button
-            onClick={() => onNavigateStudio(2, 'mep_bom')}
-            className={`flex flex-col items-center py-1 rounded-lg ${
-              pillar === 'deal_studio' && studioStage === 2 ? 'text-[#FF5539] bg-orange-50' : 'text-slate-600'
-            }`}
-          >
-            <Box className="w-4 h-4 mb-0.5" />
-            Design
-          </button>
-          <button
-            onClick={() => onNavigateStudio(3)}
-            className={`flex flex-col items-center py-1 rounded-lg ${
-              isStudioItemActive(3) ? 'text-[#FF5539] bg-orange-50' : 'text-slate-600'
-            }`}
-          >
-            <FileOutput className="w-4 h-4 mb-0.5" />
-            3D/CAD
-          </button>
-          <button
-            onClick={() => setMobileMenuOpen(true)}
-            className="flex flex-col items-center py-1 rounded-lg text-slate-600"
-          >
-            <Menu className="w-4 h-4 mb-0.5" />
-            Modules
-          </button>
         </nav>
       </div>
 
+      {/* TOAST NOTIFICATIONS */}
       {toasts.length > 0 && (
-        <div className="fixed bottom-16 lg:bottom-5 right-4 z-50 space-y-2 max-w-sm w-[calc(100vw-2rem)]">
+        <div className="fixed bottom-20 right-4 z-50 space-y-2 max-w-sm w-[calc(100vw-2rem)]">
           {toasts.map(t => (
             <div
               key={t.id}

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Cloud, HardDrive, ShieldCheck } from 'lucide-react';
 import { AtlasMdcLogo } from './AtlasMdcLogo';
-import { yantraAuth } from '../yantra/yantraClient';
+import { hydrateLiveUserProfile, yantraAuth } from '../yantra/yantraClient';
 import { ATLAS_TYPOGRAPHY } from '../theme/atlasTypography';
 
 interface AtlasCloudSignInModalProps {
@@ -39,6 +39,7 @@ export const AtlasCloudSignInModal: React.FC<AtlasCloudSignInModalProps> = ({
       } else {
         throw new Error(`Cloud sign-in provider "${provider}" is not configured.`);
       }
+      await hydrateLiveUserProfile();
       onAuthenticated();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Sign-in was cancelled or failed.';
@@ -54,7 +55,7 @@ export const AtlasCloudSignInModal: React.FC<AtlasCloudSignInModalProps> = ({
       style={{ fontFamily: ATLAS_TYPOGRAPHY.ui.bodyFont }}
     >
       <div className="flex items-center justify-between border-b border-slate-200 pb-4">
-        <AtlasMdcLogo theme="light" subtitle="Enterprise Cloud & Vault Access" />
+        <AtlasMdcLogo theme="light" subtitle="Cloud Storage & Encrypted Key Vault" />
         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-[10px] font-bold text-slate-600">
           <ShieldCheck className="w-3 h-3 text-[#00B290]" />
           SSO
@@ -63,13 +64,13 @@ export const AtlasCloudSignInModal: React.FC<AtlasCloudSignInModalProps> = ({
 
       <div className="space-y-1">
         <h2
-          className="text-lg font-black text-[#002870] tracking-tight"
+          className="text-lg font-black navy-text tracking-tight"
           style={{ fontFamily: ATLAS_TYPOGRAPHY.ui.displayFont }}
         >
-          Enterprise Cloud Sign In
+          MDC Cloud Sign In
         </h2>
         <p className="text-xs text-slate-600 leading-relaxed">
-          Connect your corporate Google Drive or Microsoft OneDrive to sync deals, catalogs, and your encrypted API key vault across devices.
+          Sign in once to unlock direct access to your Google Drive or Microsoft OneDrive deals, shared Master Catalogs, and your encrypted API Key Vault.
         </p>
       </div>
 
@@ -84,9 +85,9 @@ export const AtlasCloudSignInModal: React.FC<AtlasCloudSignInModalProps> = ({
           type="button"
           disabled={busy !== null}
           onClick={() => handleProviderSignIn('google')}
-          className="w-full flex items-center gap-3 px-4 py-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 hover:border-[#002870] transition text-left disabled:opacity-50"
+          className="w-full flex items-center gap-3 px-4 py-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 transition text-left disabled:opacity-50"
         >
-          <div className="w-9 h-9 rounded-lg bg-[#002870]/10 text-[#002870] flex items-center justify-center flex-shrink-0">
+          <div className="w-9 h-9 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center flex-shrink-0">
             <Cloud className="w-4 h-4" />
           </div>
           <div className="min-w-0 flex-1">
@@ -94,7 +95,7 @@ export const AtlasCloudSignInModal: React.FC<AtlasCloudSignInModalProps> = ({
               {busy === 'google' ? 'Connecting to Google...' : 'Continue with Google'}
             </div>
             <div className="text-[11px] text-slate-500 truncate">
-              Personal or Corporate Google Drive
+              Google Drive & Encrypted Key Vault
             </div>
           </div>
         </button>
@@ -103,9 +104,9 @@ export const AtlasCloudSignInModal: React.FC<AtlasCloudSignInModalProps> = ({
           type="button"
           disabled={busy !== null}
           onClick={() => handleProviderSignIn('microsoft')}
-          className="w-full flex items-center gap-3 px-4 py-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 hover:border-[#002870] transition text-left disabled:opacity-50"
+          className="w-full flex items-center gap-3 px-4 py-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 transition text-left disabled:opacity-50"
         >
-          <div className="w-9 h-9 rounded-lg bg-[#1C38F5]/10 text-[#1C38F5] flex items-center justify-center flex-shrink-0">
+          <div className="w-9 h-9 rounded-lg bg-indigo-50 text-indigo-700 flex items-center justify-center flex-shrink-0">
             <Cloud className="w-4 h-4" />
           </div>
           <div className="min-w-0 flex-1">
@@ -123,7 +124,7 @@ export const AtlasCloudSignInModal: React.FC<AtlasCloudSignInModalProps> = ({
         <button
           type="button"
           onClick={onContinueOffline}
-          className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-[#002870] transition"
+          className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-slate-900 transition"
         >
           <HardDrive className="w-3.5 h-3.5" />
           <span>Continue Offline (Local Device Only)</span>

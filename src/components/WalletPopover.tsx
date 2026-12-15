@@ -116,7 +116,7 @@ export const WalletPopover: React.FC<WalletPopoverProps> = ({
             ? 'bg-slate-800/90 hover:bg-slate-800 border-slate-700 text-slate-100'
             : 'bg-slate-50 hover:bg-slate-100 border-slate-300 text-[#002870]'
         }`}
-        title="ATLAS AI Credit Passbook & Provider Balances"
+        title="MDC Credit Passbook & Provider Balances"
       >
         <Wallet className="w-3.5 h-3.5 text-[#FF5539]" />
         <span>WALLET</span>
@@ -125,7 +125,7 @@ export const WalletPopover: React.FC<WalletPopoverProps> = ({
 
       {open && (
         <div
-          className={`absolute left-0 lg:left-auto lg:right-0 mt-2 w-[300px] max-w-[calc(100vw-1.5rem)] rounded-2xl shadow-2xl border z-50 overflow-hidden ${
+          className={`absolute right-0 mt-2 w-[285px] max-w-[calc(100vw-1.5rem)] rounded-2xl shadow-2xl border z-50 overflow-hidden ${
             isDark
               ? 'bg-[#0F172A] border-slate-700 text-slate-100'
               : 'bg-white border-slate-200 text-slate-900'
