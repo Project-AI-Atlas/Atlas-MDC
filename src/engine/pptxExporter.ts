@@ -2,6 +2,14 @@ import PptxGenJS from 'pptxgenjs';
 import type { EngineeringResult, MasterStandards, ProjectDeal } from '../types/mdc';
 import { formatMoney, totalHsdK } from './engineeringEngine';
 import type { StoredPptxTemplate } from './templateStorage';
+import {
+  ATLAS_MDC_APP_ID,
+  loadAtlasRoutingGoal,
+  yantraModelApi,
+  yantraVault,
+  type RoutingGoal
+} from '../yantra/yantraClient';
+import { ATLAS_TYPOGRAPHY } from '../theme/atlasTypography';
 
 export const PPTX_PALETTE = {
   WHITE: 'FFFFFF',
@@ -18,17 +26,17 @@ export const PPTX_PALETTE = {
 
 export const PPTX_SLIDE_WIDTH_IN = 13.333;
 export const PPTX_SLIDE_HEIGHT_IN = 7.5;
-export const PPTX_HEADER1_FONT = 'Tosh A Black';
-export const PPTX_HEADER1_SIZE_PT = 24;
-export const PPTX_HEADER2_FONT = 'Tosh A Black';
-export const PPTX_HEADER2_SIZE_PT = 22;
-export const PPTX_BODY_FONT = 'Roboto';
-export const PPTX_BODY_MAX_SIZE_PT = 12;
+export const PPTX_HEADER1_FONT = ATLAS_TYPOGRAPHY.presentation.headerFont;
+export const PPTX_HEADER1_SIZE_PT = ATLAS_TYPOGRAPHY.presentation.headerSizePt;
+export const PPTX_HEADER2_FONT = ATLAS_TYPOGRAPHY.presentation.subheaderFont;
+export const PPTX_HEADER2_SIZE_PT = ATLAS_TYPOGRAPHY.presentation.subheaderSizePt;
+export const PPTX_BODY_FONT = ATLAS_TYPOGRAPHY.presentation.bodyFont;
+export const PPTX_BODY_MAX_SIZE_PT = ATLAS_TYPOGRAPHY.presentation.bodyMaxSizePt;
 export const PPTX_INNER_MARGIN_PT = 7.2; // Exact 0.10" = 7.2pt padding inside shapes & cells
 export const PPTX_HEADER2_BOTTOM_IN = 1.34;
 export const PPTX_TOP_CONTENT_GAP_IN = 1.0;
 export const PPTX_CONTENT_TOP_IN = PPTX_HEADER2_BOTTOM_IN + PPTX_TOP_CONTENT_GAP_IN; // 2.34"
-export const PPTX_FOOTER_CLEARANCE_IN = 3.1;
+export const PPTX_FOOTER_CLEARANCE_IN = ATLAS_TYPOGRAPHY.presentation.blankBottomFooterInches; // 3.1"
 export const PPTX_MAX_CONTENT_BOTTOM_IN = PPTX_SLIDE_HEIGHT_IN - PPTX_FOOTER_CLEARANCE_IN; // 4.40"
 export const PPTX_CONTENT_HEIGHT_IN = PPTX_MAX_CONTENT_BOTTOM_IN - PPTX_CONTENT_TOP_IN; // 2.06"
 
@@ -47,26 +55,16 @@ export interface ConsultingNarrativeOverride {
   commercialStory?: string;
 }
 
-/**
- * Optional BYOK Gemini Executive Storyteller that turns the deal's internal telemetry
- * & counterfactual deltas into sharp consulting prose (max 12pt Roboto, non-boxy narrative).
- */
-export async function polishConsultingNarrativeWithByokGemini(
-  apiKey: string,
+function buildNarrativePrompt(
   project: ProjectDeal,
   eng: EngineeringResult,
   standards: MasterStandards
-): Promise<ConsultingNarrativeOverride> {
-  const key = apiKey.trim();
-  if (!key) {
-    throw new Error('Enter a session-only BYOK Gemini API key first.');
-  }
-
+): string {
   const mw = (eng.totalDesignContKw / 1000).toFixed(2);
   const preTax = formatMoney(eng.totals.sellingPreTax, project.currency, standards);
   const tco5 = formatMoney(eng.fiveYearTcoInr, project.currency, standards);
 
-  const prompt = `You are a Principal Infrastructure Partner writing concise, analytical consulting slide narratives (NOT bullet dumps, NOT marketing fluff) for an executive AI Data Center proposal.
+  return `You are a Principal Infrastructure Partner writing concise, analytical consulting slide narratives (NOT bullet dumps, NOT marketing fluff) for an executive AI Data Center proposal.
 Keep every paragraph crisp (2-3 sentences, ~45-65 words), grounded strictly in these numbers:
 - Project: ${project.name} for ${project.client || 'Authority'} in ${project.cityQuery} (${project.seismicZone}, ${project.peakDryBulb}°C DB / ${project.peakWetBulb}°C WB, Elev ${project.elevationM}m)
 - Architecture: ${project.shellArchitecture === 'BnM_Hall' ? `BnM Hall ${project.bnmHallLengthM}×${project.bnmHallWidthM}m Floor #${project.bnmFloorLevel}` : `${eng.pods.length} ISO Pods (${eng.containerTotalVolumeCum} m³)`}
@@ -77,6 +75,77 @@ Keep every paragraph crisp (2-3 sentences, ~45-65 words), grounded strictly in t
 
 Return STRICT JSON with keys:
 {"executiveThesis":"...","thermalPhysicsStory":"...","cityDriversStory":"...","tradeoffsStory":"...","commercialStory":"..."}`;
+}
+
+function pickNarrativeModel(goal: RoutingGoal): string {
+  const enabled = yantraVault.getEnabledModelsForStage('chat') || [];
+  const runnableIds = enabled
+    .map(entry => entry.model?.id)
+    .filter((id): id is string => Boolean(id) && yantraVault.isModelRunnable(id).ok);
+
+  if (runnableIds.length === 0) {
+    throw new Error('No keyed chat model is enabled in Yantra Kosh.');
+  }
+  const byPattern = (patterns: string[]) =>
+    runnableIds.find(id => patterns.some(p => id.toLowerCase().includes(p)));
+
+  if (goal === 'cheapest') {
+    return byPattern([':free', 'flash-lite', 'mini', 'haiku', 'flash']) || runnableIds[0];
+  }
+  if (goal === 'best_quality') {
+    return byPattern(['pro', 'sonnet', 'opus', 'gpt-4', 'reasoning']) || runnableIds[0];
+  }
+  return byPattern(['flash', 'fast', 'instant', 'mini']) || runnableIds[0];
+}
+
+/**
+ * Executive Storyteller: routes via Yantra CaaS when Key Vault is unlocked and apiKey is blank,
+ * or falls back to session-only BYOK Gemini when an explicit apiKey is supplied.
+ */
+export async function polishConsultingNarrativeWithByokGemini(
+  apiKey: string,
+  project: ProjectDeal,
+  eng: EngineeringResult,
+  standards: MasterStandards
+): Promise<ConsultingNarrativeOverride> {
+  const key = apiKey.trim();
+  const prompt = buildNarrativePrompt(project, eng, standards);
+
+  if (!key && yantraVault.isVaultUnlocked()) {
+    const goal = loadAtlasRoutingGoal();
+    const modelCatalogId = pickNarrativeModel(goal);
+    const t0 = Date.now();
+    const res = await yantraModelApi.generateWithMeta({
+      modelCatalogId,
+      systemPrompt:
+        'You are a Principal Infrastructure Partner. Return STRICT valid JSON only with the 5 requested narrative keys.',
+      userPrompt: prompt
+    });
+
+    try {
+      yantraVault.recordWalletLedgerEntry({
+        appId: ATLAS_MDC_APP_ID,
+        capability: 'pptx_narrative',
+        providerId: res.meta?.providerId || 'openrouter',
+        modelId: res.meta?.resolvedModel || modelCatalogId,
+        actualCostUsd: 0.001,
+        inputTokens: Math.ceil(prompt.length / 4),
+        outputTokens: Math.ceil(res.text.length / 4),
+        durationMs: Date.now() - t0,
+        note: `PPTX Narrative (${goal})`
+      });
+    } catch {
+      // Never block export on ledger logging
+    }
+
+    const m = res.text.match(/\{[\s\S]*\}/);
+    if (!m) throw new Error('Could not parse narrative JSON from Yantra CaaS model.');
+    return JSON.parse(m[0]) as ConsultingNarrativeOverride;
+  }
+
+  if (!key) {
+    throw new Error('Unlock Yantra Key Vault (or enter a session-only BYOK Gemini API key) first.');
+  }
 
   const res = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(key)}`,
@@ -91,7 +160,10 @@ Return STRICT JSON with keys:
   );
   if (!res.ok) throw new Error(`Gemini API HTTP ${res.status}`);
   const data = await res.json();
-  const raw = data?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text || '').join('') || '';
+  const raw =
+    data?.candidates?.[0]?.content?.parts
+      ?.map((p: { text?: string }) => p.text || '')
+      .join('') || '';
   const m = raw.match(/\{[\s\S]*\}/);
   if (!m) throw new Error('Could not parse narrative JSON from Gemini.');
   return JSON.parse(m[0]) as ConsultingNarrativeOverride;
@@ -341,7 +413,7 @@ export function exportStrictNativePptxDeck(
 ): void {
   const pptx = new PptxGenJS();
   pptx.layout = 'LAYOUT_WIDE'; // 13.333" x 7.5"
-  pptx.author = 'AI Modular Data Center Configurator V13.4';
+  pptx.author = 'AI Modular Data Center Configurator V13.5';
   pptx.title = project.name || 'AI Modular Data Center Consulting Proposal';
 
   const C = PPTX_PALETTE;
@@ -351,6 +423,12 @@ export function exportStrictNativePptxDeck(
   const L = 0.45;
   const W = 12.46;
 
+  const clientLogo = (project.clientLogoDataUrl || '').trim();
+  const hasRasterClientLogo =
+    clientLogo.startsWith('data:image/png') ||
+    clientLogo.startsWith('data:image/jpeg') ||
+    clientLogo.startsWith('data:image/jpg');
+
   // Dynamic slide counter so Slide 2 Compliance & Requirement Checklist points to exact slide numbers
   let slideCounter = 0;
   const nextSlideNum = () => {
@@ -358,16 +436,32 @@ export function exportStrictNativePptxDeck(
     return slideCounter;
   };
 
-  // Sample slide 2-header format:
+  // Sample slide 2-header format (client logo only in top-right if uploaded; no ATLAS logo on slides):
   // Header 1: Tosh A Black 24pt Bold at (0.45", 0.52", 12.46" x 0.40")
   // Header 2: Tosh A Black 22pt Brand Orange at (0.45", 0.91", 12.46" x 0.43", bottom = 1.34")
   const initSlide = (slide: PptxSlide, h1: string, h2: string) => {
     slide.background = { color: C.WHITE };
+
+    if (hasRasterClientLogo) {
+      try {
+        slide.addImage({
+          data: clientLogo,
+          x: 11.95,
+          y: 0.12,
+          w: 0.96,
+          h: 0.32,
+          sizing: { type: 'contain', w: 0.96, h: 0.32 }
+        });
+      } catch {
+        // Ignore malformed client image data without interrupting export
+      }
+    }
+
     slide.addText(h1, {
       x: L,
       y: 0.52,
       w: W,
-      h: 0.40,
+      h: 0.4,
       fontFace: PPTX_HEADER1_FONT,
       fontSize: PPTX_HEADER1_SIZE_PT,
       bold: true,
@@ -509,7 +603,6 @@ export function exportStrictNativePptxDeck(
     'How Each Mandate & Statutory Clause Is Satisfied and Where It Appears in This Deck'
   );
 
-  // Compute exact upcoming slide numbers dynamically
   const slideThermalPhysics = 3;
   const slideCityDrivers = 4;
   const slideTradeoffs = 5;
@@ -575,7 +668,6 @@ export function exportStrictNativePptxDeck(
     `Minimum Rack Inlet Ceiling (${eng.governingMaxInletTempC}°C) Sets Loop Temp, Cooler Mode & PUE (${eng.pueAnnualized})`
   );
 
-  // Counterfactual: what if governing inlet temp were 35°C vs actual governingMaxInletTempC?
   const loopTempC = (eng.effectiveSupplyTempC - 3).toFixed(1);
   const defaultThermalStory =
     narrativeOverride?.thermalPhysicsStory ||
@@ -691,9 +783,8 @@ export function exportStrictNativePptxDeck(
   });
 
   // =========================================================================
-  // TECHNICAL DESIGN SECTION (SLIDES 6–10): HALL/POD, YARD, ELEC ROOMS, CIVIL, P&ID
+  // TECHNICAL DESIGN SECTION (SLIDES 6–10)
   // =========================================================================
-  // Slide 6: Enclosure / BnM Hall, Raised Flooring & White-Space Layout (A-102)
   const s6 = pptx.addSlide();
   nextSlideNum();
   initSlide(
@@ -721,7 +812,6 @@ export function exportStrictNativePptxDeck(
     false
   );
 
-  // Slide 7: 3-Zone Campus & Technical Yard Layout (A-101)
   const s7 = pptx.addSlide();
   nextSlideNum();
   initSlide(
@@ -745,7 +835,6 @@ export function exportStrictNativePptxDeck(
     false
   );
 
-  // Slide 8: UPS, Battery & Switchgear Room / Pod Layout & Redundancy (E-201 & E-202)
   const s8 = pptx.addSlide();
   nextSlideNum();
   initSlide(
@@ -771,7 +860,6 @@ export function exportStrictNativePptxDeck(
     false
   );
 
-  // Slide 9: Civil Foundation, Plinth & Upper-Floor Access (C-101)
   const s9 = pptx.addSlide();
   nextSlideNum();
   initSlide(
@@ -797,7 +885,6 @@ export function exportStrictNativePptxDeck(
     false
   );
 
-  // Slide 10: Hydraulics P&ID & Full 8-Sheet CAD Blueprint Reference (M-301)
   const s10 = pptx.addSlide();
   nextSlideNum();
   initSlide(
@@ -822,7 +909,7 @@ export function exportStrictNativePptxDeck(
   );
 
   // =========================================================================
-  // MASTER EQUIPMENT SCHEDULE (RATINGS, DIMENSIONS, WEIGHTS & ROOMS)
+  // MASTER EQUIPMENT SCHEDULE
   // =========================================================================
   const eqPerPage = 4;
   const eqSchedulePages = Math.max(1, Math.ceil(eng.equipmentSchedule.length / eqPerPage));
@@ -911,7 +998,7 @@ export function exportStrictNativePptxDeck(
   });
 
   // =========================================================================
-  // COMMERCIAL SUMMARY, 5-YEAR TCO & BOQ (CLOSING COMMERCIAL SECTION)
+  // COMMERCIAL SUMMARY, 5-YEAR TCO & BOQ
   // =========================================================================
   const sComSummary = pptx.addSlide();
   nextSlideNum();
