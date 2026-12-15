@@ -6,6 +6,7 @@ import {
 } from '@project-yantra/yantra-sdk';
 import { X } from 'lucide-react';
 import { AppShell, type DesignSubTab, type ToastNotice, type TopPillar } from './components/AppShell';
+import type { AccountProfile } from './components/AccountMenu';
 import { AtlasCloudSignInModal } from './components/AtlasCloudSignInModal';
 import { DealHub } from './components/DealHub';
 import { EmailProposalModal } from './components/EmailProposalModal';
@@ -53,6 +54,34 @@ const YantraUnlockModal = KeyVaultUnlockModal as unknown as React.ComponentType<
 const YantraKoshPanel = ModelRegistryPanel as unknown as React.ComponentType<Record<string, unknown>>;
 const YantraVaultPanel = VaultPanel as unknown as React.ComponentType<Record<string, unknown>>;
 
+function readAccountProfile(): AccountProfile | null {
+  try {
+    const authAny = yantraAuth as unknown as {
+      getUser?: () => Record<string, unknown> | null;
+      getSession?: () => Record<string, unknown> | null;
+      currentUser?: Record<string, unknown> | null;
+      getProvider?: () => string | null;
+    };
+    const session = authAny.getSession?.() || null;
+    const user =
+      authAny.getUser?.() ||
+      (session?.user as Record<string, unknown> | undefined) ||
+      authAny.currentUser ||
+      null;
+    if (!user && !session) return null;
+    return {
+      name: String(user?.name || user?.displayName || '').trim() || undefined,
+      email: String(user?.email || user?.userPrincipalName || '').trim() || undefined,
+      picture: String(user?.picture || user?.avatarUrl || user?.photoUrl || '').trim() || undefined,
+      provider: String(
+        authAny.getProvider?.() || session?.provider || user?.provider || ''
+      ).toLowerCase() || undefined
+    };
+  } catch {
+    return null;
+  }
+}
+
 export default function App() {
   const [initialBoot] = useState(() => loadWorkspaceWithMigration(DEFAULT_GOOGLE_CLIENT_ID));
   const [pillar, setPillar] = useState<TopPillar>('deal_hub');
@@ -76,8 +105,9 @@ export default function App() {
   const [clientId] = useState<string>(initialBoot.state.clientId);
   const [canvasId, setCanvasId] = useState<CorporateCanvasId>(() => loadSavedCanvasId());
 
-  const [driveToken, setDriveToken] = useState('');
+  const [driveToken] = useState('');
   const [driveStatus, setDriveStatus] = useState('Local Ready');
+  const [isDirty, setIsDirty] = useState(false);
   const [lastSavedAt, setLastSavedAt] = useState(() =>
     new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
   );
@@ -88,7 +118,7 @@ export default function App() {
   const [emailModalOpen, setEmailModalOpen] = useState(false);
   const [corporateTemplate, setCorporateTemplate] = useState<StoredPptxTemplate | null>(null);
 
-  // Yantra SDK modal & session state
+  // Cloud Auth & Vault state
   const [yantraModal, setYantraModal] = useState<'none' | 'auth' | 'unlock' | 'vault' | 'kosh'>('none');
   const [yantraSignedIn, setYantraSignedIn] = useState<boolean>(() => {
     try {
@@ -105,6 +135,9 @@ export default function App() {
       return false;
     }
   });
+  const [accountProfile, setAccountProfile] = useState<AccountProfile | null>(() =>
+    readAccountProfile()
+  );
 
   const refreshYantraStatus = () => {
     try {
@@ -118,7 +151,19 @@ export default function App() {
     } catch {
       setYantraVaultUnlocked(false);
     }
+    setAccountProfile(readAccountProfile());
   };
+
+  // Unsaved-work browser tab protection
+  useEffect(() => {
+    if (!isDirty) return;
+    const handler = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handler);
+    return () => window.removeEventListener('beforeunload', handler);
+  }, [isDirty]);
 
   useEffect(() => {
     loadCorporatePptxTemplate().then(setCorporateTemplate).catch(() => {});
@@ -134,7 +179,7 @@ export default function App() {
     }, 4200);
   };
 
-  // V13.3 Auto-sync monthly GitHub Actions public/mdc_supply_intel.json on startup
+  // Auto-sync monthly GitHub Actions public/mdc_supply_intel.json on startup
   useEffect(() => {
     let cancelled = false;
     fetch(`./mdc_supply_intel.json?t=${Date.now()}`)
@@ -192,12 +237,31 @@ export default function App() {
     saveCanvasId(nextId);
   };
 
+  const handleSelectProject = (id: string) => {
+    if (id === editingId) return;
+    if (
+      isDirty &&
+      !confirm('You have unsaved changes in the current deal. Switch deals anyway?')
+    ) {
+      return;
+    }
+    setEditingId(id);
+    setIsDirty(false);
+  };
+
   const handleYantraSignOut = async () => {
+    if (
+      isDirty &&
+      !confirm('You have unsaved changes in the current deal. Sign out and lock your vault anyway?')
+    ) {
+      return;
+    }
     try {
       await signOutAtlasMdc();
       refreshYantraStatus();
       pushToast('Signed out & locked API Key Vault.', 'info');
     } catch {
+      refreshYantraStatus();
       pushToast('Sign out completed locally.', 'info');
     }
   };
@@ -213,6 +277,7 @@ export default function App() {
   );
 
   const updateCurrentProject = (patch: Partial<ProjectDeal>) => {
+    setIsDirty(true);
     setProjects(prev =>
       prev.map(p =>
         p.id === currentProject.id
@@ -229,10 +294,17 @@ export default function App() {
   };
 
   const handleCreateDeal = () => {
+    if (
+      isDirty &&
+      !confirm('You have unsaved changes in the current deal. Create a new deal anyway?')
+    ) {
+      return;
+    }
     const newId = `proj-${Date.now()}`;
     const np = makeBlankProject(newId, projects.length + 1, standards);
     setProjects(prev => [np, ...prev]);
     setEditingId(newId);
+    setIsDirty(false);
     setStudioStage(1);
     setPillar('deal_studio');
     pushToast(`Created "${np.name}" — opened Requirements Wizard.`);
@@ -253,6 +325,7 @@ export default function App() {
     );
     setProjects(prev => [cloned, ...prev]);
     setEditingId(clonedId);
+    setIsDirty(false);
     pushToast(`Cloned deal "${orig.name}".`, 'info');
   };
 
@@ -267,6 +340,7 @@ export default function App() {
       setProjects(remaining);
       if (editingId === id) setEditingId(remaining[0].id);
     }
+    setIsDirty(false);
     pushToast('Deal removed from workspace.', 'info');
   };
 
@@ -375,6 +449,7 @@ export default function App() {
     if (imported.length > 0) {
       setProjects(prev => [...imported, ...prev]);
       setEditingId(imported[0].id);
+      setIsDirty(false);
       setPillar('deal_studio');
       setStudioStage(2);
       setDesignSubTab('mep_bom');
@@ -404,9 +479,11 @@ export default function App() {
         driveStatus={driveStatus}
         yantraSignedIn={yantraSignedIn}
         yantraVaultUnlocked={yantraVaultUnlocked}
+        accountProfile={accountProfile}
+        isDirty={isDirty}
         whatIfOpen={whatIfOpen}
         toasts={toasts}
-        onSelectProject={id => setEditingId(id)}
+        onSelectProject={handleSelectProject}
         onChangeCanvasId={handleChangeCanvasId}
         onNavigatePillar={setPillar}
         onNavigateStudio={handleNavigateStudio}
@@ -430,7 +507,7 @@ export default function App() {
             supplyItems={supplyIntel.items}
             logoDataUrl={logoDataUrl}
             onSelectDeal={(id, st) => {
-              setEditingId(id);
+              handleSelectProject(id);
               if (st) setStudioStage(st);
               setPillar('deal_studio');
             }}
@@ -448,7 +525,7 @@ export default function App() {
             driveToken={driveToken}
             driveStatus={driveStatus}
             onSelectDeal={(id, st) => {
-              setEditingId(id);
+              handleSelectProject(id);
               if (st) setStudioStage(st);
               setPillar('deal_studio');
             }}
@@ -584,11 +661,14 @@ export default function App() {
         onLoadedRemoteObject={handleLoadedRemoteObject}
         onDriveSyncStatus={status => {
           setDriveStatus(status);
-          if (status.includes('✓')) pushToast(`Google Drive: ${status}`);
+          if (status.includes('✓')) {
+            setIsDirty(false);
+            pushToast(`Cloud Drive: ${status}`);
+          }
         }}
       />
 
-      {/* Yantra SDK Modals (Auth, Vault Unlock, Vault Manager, Yantra Kosh) */}
+      {/* Cloud Auth, API Key Vault & AI Models Modals */}
       {yantraModal !== 'none' && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4">
           <div className="bg-white text-slate-900 rounded-2xl shadow-2xl border border-slate-200 w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden">
