@@ -1,6 +1,5 @@
-import React from 'react';
-import { ArrowRight, CheckCircle2, PenTool } from 'lucide-react';
-import { formatMoney } from '../engine/engineeringEngine';
+import React, { useState } from 'react';
+import { LayoutGrid, Sparkles } from 'lucide-react';
 import type {
   ColorPalette,
   ContainerSpec,
@@ -12,9 +11,12 @@ import type {
   SupplyChainSku
 } from '../types/mdc';
 import type { DesignSubTab } from './AppShell';
+import { LiveDealScorecard } from './LiveDealScorecard';
 import { QuickWhatIfDrawer } from './QuickWhatIfDrawer';
 import { Stage1Inputs } from './Stage1Inputs';
+import { Stage1Storyboard, type StoryboardTileId } from './Stage1Storyboard';
 import { Stage2Design } from './Stage2Design';
+import { Stage2DesignEngine } from './Stage2DesignEngine';
 
 interface DealStudioProps {
   project: ProjectDeal;
@@ -29,6 +31,8 @@ interface DealStudioProps {
   designSubTab: DesignSubTab;
   whatIfOpen: boolean;
   onOpenReviewNotes?: () => void;
+  onOpenVault?: () => void;
+  onOpenKosh?: () => void;
   onChangeStage: (stage: 1 | 2 | 3) => void;
   onChangeDesignSubTab: (tab: DesignSubTab) => void;
   onCloseWhatIf: () => void;
@@ -42,11 +46,7 @@ interface DealStudioProps {
   stage3Renderer: React.ReactNode;
 }
 
-const STAGE_STEPS: { id: 1 | 2 | 3; title: string; subtitle: string }[] = [
-  { id: 1, title: '1. Input', subtitle: 'Site, Climate & Rack Mix' },
-  { id: 2, title: '2. Design', subtitle: 'Container, Civil & MEP BOQ' },
-  { id: 3, title: '3. Output', subtitle: '3D, 8 CAD, Deck & Workbook' }
-];
+const MODE_STORAGE_KEY = 'mdc_studio_ux_mode_v1';
 
 export const DealStudio: React.FC<DealStudioProps> = ({
   project,
@@ -60,7 +60,8 @@ export const DealStudio: React.FC<DealStudioProps> = ({
   stage,
   designSubTab,
   whatIfOpen,
-  onOpenReviewNotes,
+  onOpenVault,
+  onOpenKosh,
   onChangeStage,
   onChangeDesignSubTab,
   onCloseWhatIf,
@@ -73,140 +74,185 @@ export const DealStudio: React.FC<DealStudioProps> = ({
   onApplyTheme,
   stage3Renderer
 }) => {
-  const noteCount = project.reviewNotes?.length || 0;
+  const [uxMode, setUxMode] = useState<'storyboard' | 'classic'>(() => {
+    try {
+      return window.localStorage.getItem(MODE_STORAGE_KEY) === 'classic'
+        ? 'classic'
+        : 'storyboard';
+    } catch {
+      return 'storyboard';
+    }
+  });
+  const [focusedTile, setFocusedTile] = useState<StoryboardTileId | null>(null);
+
+  const toggleUxMode = (next: 'storyboard' | 'classic') => {
+    setUxMode(next);
+    try {
+      window.localStorage.setItem(MODE_STORAGE_KEY, next);
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  // Stage 3: Full-Canvas Visual Deliverables Workspace
+  if (stage === 3) {
+    return <div className="w-full">{stage3Renderer}</div>;
+  }
 
   return (
-    <div className="space-y-4">
-      {/* Unmistakable 3-Step Deal Journey Bar + Compact Deal Summary */}
-      <div className="bg-white rounded-2xl card-shadow border border-slate-200 p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="grid grid-cols-3 gap-2 flex-1">
-          {STAGE_STEPS.map((st, idx) => {
-            const active = stage === st.id;
-            const completed = stage > st.id;
-            return (
-              <button
-                key={st.id}
-                type="button"
-                onClick={() => onChangeStage(st.id)}
-                className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-left transition ${
-                  active
-                    ? 'coral-bg text-white border-transparent shadow-sm'
-                    : completed
-                      ? 'bg-emerald-50/70 border-emerald-200 text-slate-900 hover:bg-emerald-50'
-                      : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-                }`}
-              >
-                <div className="min-w-0">
-                  <div className="text-xs font-black flex items-center gap-1.5">
-                    {completed && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 flex-shrink-0" />}
-                    <span className="truncate">{st.title}</span>
-                  </div>
-                  <div
-                    className={`text-[10px] truncate hidden sm:block ${
-                      active ? 'text-white/85' : 'text-slate-500'
-                    }`}
-                  >
-                    {st.subtitle}
-                  </div>
-                </div>
-                {idx < 2 && !active && (
-                  <ArrowRight className="w-3.5 h-3.5 text-slate-400 hidden md:block flex-shrink-0" />
-                )}
-              </button>
-            );
-          })}
+    <div className="space-y-3">
+      {/* Slim Non-Intrusive Context Bar with 1-Click Classic Form Fallback Switch */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+        <div className="text-xs font-bold text-slate-500">
+          {stage === 1
+            ? 'Stage 1 • Visual Storyboard & Site-to-Block Synthesis'
+            : 'Stage 2 • Verified Subsystem Engineering & AI Fine-Tuning'}
         </div>
 
-        {/* Calm Deal Vital Signs + Review Notes Pill */}
-        <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2.5 text-xs pt-2 lg:pt-0 border-t lg:border-t-0 border-slate-100">
-          <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200">
-            <div>
-              <span className="text-[10px] text-slate-400 font-bold uppercase block">IT Load</span>
-              <span className="font-black navy-text">{(eng.totalDesignContKw / 1000).toFixed(2)} MW</span>
-            </div>
-            <span className="h-6 w-px bg-slate-200" />
-            <div>
-              <span className="text-[10px] text-slate-400 font-bold uppercase block">PUE</span>
-              <span className="font-black text-slate-800">{eng.pueAnnualized}</span>
-            </div>
-            <span className="h-6 w-px bg-slate-200" />
-            <div>
-              <span className="text-[10px] text-slate-400 font-bold uppercase block">Pre-Tax</span>
-              <span className="font-black coral-text">
-                {formatMoney(eng.totals.sellingPreTax, project.currency, standards)}
-              </span>
-            </div>
+        <div
+          className="inline-flex items-center rounded-xl border border-slate-200 bg-white p-0.5 text-[11px] shadow-2xs"
+          title="Non-destructive view toggle: switch between AI Graphical Storyboard and Classic Engineering Forms anytime"
+        >
+          <button
+            type="button"
+            onClick={() => toggleUxMode('storyboard')}
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold transition ${
+              uxMode === 'storyboard'
+                ? 'coral-bg text-white'
+                : 'text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <Sparkles className="w-3 h-3" />
+            <span>AI Storyboard</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => toggleUxMode('classic')}
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold transition ${
+              uxMode === 'classic'
+                ? 'navy-bg text-white'
+                : 'text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <LayoutGrid className="w-3 h-3" />
+            <span>Classic Form</span>
+          </button>
+        </div>
+      </div>
+
+      {uxMode === 'storyboard' ? (
+        /* NEW 70% GRAPHICAL CANVAS + 30% STICKY LIVE DEAL SCORECARD */
+        <div className="flex flex-col lg:flex-row gap-4 items-start">
+          <div className="flex-1 min-w-0 w-full">
+            {stage === 1 ? (
+              <Stage1Storyboard
+                project={project}
+                eng={eng}
+                skus={skus}
+                containerCatalog={containerCatalog}
+                standards={standards}
+                focusedTile={focusedTile}
+                onClearFocusedTile={() => setFocusedTile(null)}
+                onOpenVault={onOpenVault}
+                onOpenKosh={onOpenKosh}
+                onUpdateProject={onUpdateProject}
+                onGenerateFirstDraft={onGenerateFirstDraft}
+              />
+            ) : (
+              <Stage2DesignEngine
+                project={project}
+                eng={eng}
+                standards={standards}
+                containerCatalog={containerCatalog}
+                supplyItems={supplyItems}
+                nonItCatalog={nonItCatalog}
+                palette={palette}
+                activeSubTab={designSubTab}
+                onChangeSubTab={onChangeDesignSubTab}
+                onOpenVault={onOpenVault}
+                onOpenKosh={onOpenKosh}
+                onUpdateProject={onUpdateProject}
+                onSaveContainerToCatalog={onSaveContainerToCatalog}
+                onPromoteSkuToMaster={onPromoteSkuToMaster}
+                onUpdatePalette={onUpdatePalette}
+                onApplyTheme={onApplyTheme}
+                onProceedToOutputs={() => onChangeStage(3)}
+              />
+            )}
           </div>
 
-          {onOpenReviewNotes && (
-            <button
-              type="button"
-              onClick={onOpenReviewNotes}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 font-bold navy-text"
-              title="Open Client Review Notes & Stylus Sketch Drawer"
-            >
-              <PenTool className="w-3.5 h-3.5 coral-text" />
-              <span>Notes & Sketch</span>
-              {noteCount > 0 && (
-                <span className="px-1.5 py-0.5 rounded-full coral-bg text-white text-[10px] font-black">
-                  {noteCount}
-                </span>
-              )}
-            </button>
-          )}
+          <LiveDealScorecard
+            project={project}
+            eng={eng}
+            standards={standards}
+            stage={stage}
+            onUpdateProject={onUpdateProject}
+            onJumpToTile={tile => {
+              if (stage !== 1) onChangeStage(1);
+              setFocusedTile(tile);
+            }}
+            onPrimaryAction={() => {
+              if (stage === 1) {
+                onGenerateFirstDraft();
+              } else {
+                onChangeStage(3);
+              }
+            }}
+            primaryActionLabel={
+              stage === 1
+                ? 'Generate Engineering Design'
+                : 'Synthesize & View Deliverables'
+            }
+          />
         </div>
-      </div>
+      ) : (
+        /* 100% PRESERVED CLASSIC FALLBACK VIEW */
+        <div className="flex flex-col lg:flex-row gap-4 items-start">
+          <div className="flex-1 min-w-0 w-full space-y-4">
+            {stage === 1 ? (
+              <Stage1Inputs
+                project={project}
+                eng={eng}
+                skus={skus}
+                containerCatalog={containerCatalog}
+                onUpdateProject={onUpdateProject}
+                onAddRackSku={onAddRackSku}
+                onGenerateFirstDraft={onGenerateFirstDraft}
+              />
+            ) : (
+              <Stage2Design
+                project={project}
+                eng={eng}
+                standards={standards}
+                containerCatalog={containerCatalog}
+                supplyItems={supplyItems}
+                nonItCatalog={nonItCatalog}
+                palette={palette}
+                activeSubTab={designSubTab}
+                onChangeSubTab={onChangeDesignSubTab}
+                onUpdateProject={onUpdateProject}
+                onSaveContainerToCatalog={onSaveContainerToCatalog}
+                onPromoteSkuToMaster={onPromoteSkuToMaster}
+                onUpdatePalette={onUpdatePalette}
+                onApplyTheme={onApplyTheme}
+                onProceedToOutputs={() => onChangeStage(3)}
+              />
+            )}
+          </div>
 
-      {/* Active Stage Workspace + Optional What-If Drawer */}
-      <div className="flex flex-col lg:flex-row gap-4 items-start">
-        <div className="flex-1 min-w-0 w-full space-y-4">
-          {stage === 1 && (
-            <Stage1Inputs
-              project={project}
-              eng={eng}
-              skus={skus}
-              containerCatalog={containerCatalog}
-              onUpdateProject={onUpdateProject}
-              onAddRackSku={onAddRackSku}
-              onGenerateFirstDraft={onGenerateFirstDraft}
-            />
-          )}
-
-          {stage === 2 && (
-            <Stage2Design
-              project={project}
-              eng={eng}
-              standards={standards}
-              containerCatalog={containerCatalog}
-              supplyItems={supplyItems}
-              nonItCatalog={nonItCatalog}
-              palette={palette}
-              activeSubTab={designSubTab}
-              onChangeSubTab={onChangeDesignSubTab}
-              onUpdateProject={onUpdateProject}
-              onSaveContainerToCatalog={onSaveContainerToCatalog}
-              onPromoteSkuToMaster={onPromoteSkuToMaster}
-              onUpdatePalette={onUpdatePalette}
-              onApplyTheme={onApplyTheme}
-              onProceedToOutputs={() => onChangeStage(3)}
-            />
-          )}
-
-          {stage === 3 && stage3Renderer}
+          <QuickWhatIfDrawer
+            isOpen={whatIfOpen}
+            onClose={onCloseWhatIf}
+            project={project}
+            eng={eng}
+            skus={skus}
+            nonItCatalog={nonItCatalog}
+            standards={standards}
+            supplyItems={supplyItems}
+            onUpdateProject={onUpdateProject}
+          />
         </div>
-
-        <QuickWhatIfDrawer
-          isOpen={whatIfOpen}
-          onClose={onCloseWhatIf}
-          project={project}
-          eng={eng}
-          skus={skus}
-          nonItCatalog={nonItCatalog}
-          standards={standards}
-          supplyItems={supplyItems}
-          onUpdateProject={onUpdateProject}
-        />
-      </div>
+      )}
     </div>
   );
 };

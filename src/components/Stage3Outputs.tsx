@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Cpu, Download, KeyRound, Sparkles } from 'lucide-react';
+import { ChevronDown, Cpu, Download, FileSpreadsheet, FileText, KeyRound, Mail, Presentation, Sparkles } from 'lucide-react';
 import {
   build15PointSummaryRows,
   exportEngineeringPdfDossier,
   exportPerUnitDatasheetsPdf
 } from '../engine/csvPdfExporters';
+import { exportExecutiveWordDossierDocx } from '../engine/docxExporter';
 import { formatMoney } from '../engine/engineeringEngine';
 import {
   export15PointSummaryXlsx,
@@ -103,210 +104,283 @@ export const Stage3Outputs: React.FC<Stage3OutputsProps> = ({
 
   return (
     <div className="space-y-5 text-xs">
-      {/* Calm Stage 3 Deliverables & Export Bar */}
-      <div className="bg-white rounded-2xl card-shadow border border-slate-200 p-4 sm:p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-bold navy-text">
-              Proposal Outputs & Deliverables
-            </h2>
-            <p className="text-slate-500">
-              Pre-Tax: <strong>{formatMoney(eng.totals.sellingPreTax, project.currency, standards)}</strong> • Incl.{' '}
-              {project.gstPct}% GST: <strong>{formatMoney(eng.totals.grandTotal, project.currency, standards)}</strong> • 5-Yr TCO:{' '}
-              <strong>{formatMoney(eng.fiveYearTcoInr, project.currency, standards)}</strong>
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              onClick={() =>
-                exportStrictNativePptxDeck(project, eng, standards, narrativeOverride, corporateTemplate)
-              }
-              className="px-4 py-2 rounded-xl coral-bg hover:opacity-95 text-white font-black shadow-sm"
-            >
-              Export Deck (.PPTX)
-            </button>
-            <button
-              disabled={exportingXlsx}
-              onClick={() =>
-                runXlsx(() => exportFullProposalWorkbookXlsx(project, eng, standards, logoDataUrl))
-              }
-              className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white font-bold"
-            >
-              {exportingXlsx ? 'Building...' : 'Workbook (.XLSX)'}
-            </button>
-            <button
-              onClick={() => exportEngineeringPdfDossier(project, eng, standards)}
-              className="px-3.5 py-2 rounded-xl navy-bg hover:opacity-95 text-white font-bold"
-            >
-              Dossier (.PDF)
-            </button>
-            {onOpenEmailModal && (
-              <button
-                onClick={onOpenEmailModal}
-                className="px-3 py-2 rounded-xl border border-orange-300 bg-orange-50 hover:bg-orange-100 text-orange-950 font-bold"
-              >
-                ✉ Email
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setShowMoreExports(prev => !prev)}
-              className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 font-bold text-slate-700"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>More {showMoreExports ? '▴' : '▾'}</span>
-            </button>
-          </div>
-        </div>
-
-        {showMoreExports && (
-          <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center gap-2">
-            <button
-              onClick={() => exportPerUnitDatasheetsPdf(project, eng)}
-              className="px-3 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 font-bold text-slate-800"
-            >
-              Per-Unit Datasheets (.PDF)
-            </button>
-            <button
-              disabled={exportingXlsx}
-              onClick={() => runXlsx(() => export15PointSummaryXlsx(project, eng, logoDataUrl))}
-              className="px-3 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 font-bold text-slate-800"
-            >
-              15-Point Summary (.XLSX)
-            </button>
-            <button
-              disabled={exportingXlsx}
-              onClick={() => runXlsx(() => exportEngineeringBomXlsx(project, eng, logoDataUrl))}
-              className="px-3 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 font-bold text-slate-800"
-            >
-              Engineering BOM (.XLSX)
-            </button>
-            <button
-              disabled={exportingXlsx}
-              onClick={() =>
-                runXlsx(() => exportCommercialPriceXlsx(project, eng, standards, logoDataUrl))
-              }
-              className="px-3 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 font-bold text-slate-800"
-            >
-              Commercial Price Sheet (.XLSX)
-            </button>
-            <button
-              disabled={exportingXlsx}
-              onClick={() => runXlsx(() => exportPartnerRfqXlsx(project, eng, logoDataUrl))}
-              className="px-3 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-950 font-bold"
-            >
-              Partner RFQ (.XLSX) ({eng.dealPlaceholders.length})
-            </button>
-          </div>
-        )}
-
-        {/* Multi-Model AI Narrative Polisher (Economy / Fast / Studio) */}
-        <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-bold navy-text flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5 coral-text" />
-              <span>AI Deck Storyline Polisher:</span>
-            </span>
-
-            <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5">
-              {(
-                [
-                  ['cheapest', 'Economy'],
-                  ['fastest', 'Fast'],
-                  ['best_quality', 'Studio']
-                ] as const
-              ).map(([gId, gLabel]) => (
-                <button
-                  key={gId}
-                  type="button"
-                  onClick={() => {
-                    setRoutingGoal(gId);
-                    saveAtlasRoutingGoal(gId);
-                  }}
-                  className={`px-2 py-0.5 rounded text-[11px] font-bold transition ${
-                    routingGoal === gId
-                      ? 'coral-bg text-white'
-                      : 'text-slate-600 hover:bg-slate-100'
-                  }`}
-                >
-                  {gLabel}
-                </button>
-              ))}
-            </div>
-
-            <button
-              type="button"
-              disabled={polishingAi}
-              onClick={async () => {
-                setPolishingAi(true);
-                setNarrativeMsg('');
-                try {
-                  saveAtlasRoutingGoal(routingGoal);
-                  const ov = await polishConsultingNarrativeWithByokGemini('', project, eng, standards);
-                  setNarrativeOverride(ov);
-                  setNarrativeMsg('✓ Polished consulting narrative applied to next .PPTX export.');
-                } catch (err: unknown) {
-                  setNarrativeMsg(`⚠ ${(err as Error)?.message || 'AI polish failed.'}`);
-                } finally {
-                  setPolishingAi(false);
-                }
-              }}
-              className="px-3 py-1 rounded-lg navy-bg text-white font-bold disabled:opacity-50"
-            >
-              {polishingAi ? 'Polishing...' : '✨ Polish Storyline'}
-            </button>
-
-            {onOpenKosh && (
-              <button
-                type="button"
-                onClick={onOpenKosh}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 font-bold text-slate-700"
-              >
-                <Cpu className="w-3 h-3" />
-                <span>Models</span>
-              </button>
-            )}
-
-            {!isVaultOpen && onOpenVault && (
-              <button
-                type="button"
-                onClick={onOpenVault}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-100 border border-amber-300 text-amber-950 font-bold"
-              >
-                <KeyRound className="w-3 h-3" />
-                <span>Unlock Vault</span>
-              </button>
-            )}
-          </div>
-
-          {narrativeMsg && (
-            <div className="text-[11px] font-bold text-slate-700">{narrativeMsg}</div>
-          )}
-        </div>
-
-        {/* Clean Output View Tabs */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pt-1 border-t border-slate-200">
+      {/* Sleek Single-Row Full-Canvas Deliverables Bar + Unified Export & Share Menu */}
+      <div className="bg-white rounded-2xl card-shadow border border-slate-200 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 relative">
+        {/* Segmented View Switcher */}
+        <div className="flex items-center gap-1 overflow-x-auto">
           {(
             [
-              ['summary_ashrae', '1. Summary & Climate'],
-              ['cad_8', '2. 8 CAD Sheets'],
-              ['studio_3d', '3. 360° 3D Studio'],
-              ['equip_schedule', `4. Equipment (${eng.equipmentSchedule.length})`],
-              ['boq_readonly', `5. BOQ & TCO (${eng.bomItems.length})`],
-              ['l1_l5_civil', '6. L1–L5 & Units']
+              ['summary_ashrae', 'Executive Brief'],
+              ['studio_3d', '360° 3D Studio'],
+              ['cad_8', '8 CAD Sheets'],
+              ['equip_schedule', `Equipment (${eng.equipmentSchedule.length})`],
+              ['boq_readonly', `BOQ & TCO (${eng.bomItems.length})`],
+              ['l1_l5_civil', 'L1–L5 & Units']
             ] as [OutputSubView, string][]
           ).map(([id, label]) => (
             <button
               key={id}
+              type="button"
               onClick={() => selectSubView(id)}
-              className={`px-3 py-1.5 rounded-lg font-bold whitespace-nowrap transition ${
-                subView === id ? 'navy-bg text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              className={`px-3 py-1.5 rounded-xl font-bold whitespace-nowrap transition ${
+                subView === id
+                  ? 'coral-bg text-white shadow-2xs'
+                  : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
               {label}
             </button>
           ))}
+        </div>
+
+        {/* Compact Commercial Summary + Single Export & Share Trigger */}
+        <div className="flex items-center gap-2.5 ml-auto">
+          <div className="hidden xl:flex items-center gap-2 text-[11px] px-2.5 py-1 rounded-xl bg-slate-50 border border-slate-200">
+            <span className="text-slate-400 font-bold">Pre-Tax:</span>
+            <span className="font-black coral-text">
+              {formatMoney(eng.totals.sellingPreTax, project.currency, standards)}
+            </span>
+            <span className="text-slate-300">|</span>
+            <span className="text-slate-400 font-bold">5-Yr TCO:</span>
+            <span className="font-black navy-text">
+              {formatMoney(eng.fiveYearTcoInr, project.currency, standards)}
+            </span>
+          </div>
+
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setShowMoreExports(prev => !prev)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl navy-bg hover:opacity-95 text-white font-black shadow-2xs"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Export & Share</span>
+              <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showMoreExports ? 'rotate-180' : ''}`} />
+            </button>
+
+            {showMoreExports && (
+              <div className="absolute right-0 mt-2 w-[360px] max-w-[calc(100vw-1.5rem)] rounded-2xl shadow-2xl border border-slate-200 bg-white text-slate-900 p-3.5 z-40 space-y-3">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                  <span className="text-[11px] font-black uppercase tracking-wider navy-text">
+                    Executive Deliverables & Exports
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowMoreExports(false)}
+                    className="text-slate-400 hover:text-slate-700 font-bold"
+                  >
+                    ✕
+                  </button>
+                </div>
+
+                {/* Primary Word / Slides / PDF / Excel Grid */}
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      exportStrictNativePptxDeck(
+                        project,
+                        eng,
+                        standards,
+                        narrativeOverride,
+                        corporateTemplate
+                      );
+                      setShowMoreExports(false);
+                    }}
+                    className="flex items-center gap-2 p-2.5 rounded-xl coral-bg text-white font-bold text-left hover:opacity-95"
+                  >
+                    <Presentation className="w-4 h-4 flex-shrink-0" />
+                    <div>
+                      <div className="font-black">Slides (.PPTX)</div>
+                      <div className="text-[10px] text-white/85">Consulting Deck</div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      exportExecutiveWordDossierDocx(project, eng, standards);
+                      setShowMoreExports(false);
+                    }}
+                    className="flex items-center gap-2 p-2.5 rounded-xl bg-blue-700 hover:bg-blue-600 text-white font-bold text-left"
+                  >
+                    <FileText className="w-4 h-4 flex-shrink-0" />
+                    <div>
+                      <div className="font-black">Word (.DOCX)</div>
+                      <div className="text-[10px] text-white/85">Proposal Dossier</div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      exportEngineeringPdfDossier(project, eng, standards);
+                      setShowMoreExports(false);
+                    }}
+                    className="flex items-center gap-2 p-2.5 rounded-xl navy-bg text-white font-bold text-left hover:opacity-95"
+                  >
+                    <FileText className="w-4 h-4 flex-shrink-0" />
+                    <div>
+                      <div className="font-black">Dossier (.PDF)</div>
+                      <div className="text-[10px] text-white/85">Engineering Spec</div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={exportingXlsx}
+                    onClick={() =>
+                      runXlsx(() =>
+                        exportFullProposalWorkbookXlsx(project, eng, standards, logoDataUrl)
+                      )
+                    }
+                    className="flex items-center gap-2 p-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white font-bold text-left"
+                  >
+                    <FileSpreadsheet className="w-4 h-4 flex-shrink-0" />
+                    <div>
+                      <div className="font-black">
+                        {exportingXlsx ? 'Building...' : 'Workbook (.XLSX)'}
+                      </div>
+                      <div className="text-[10px] text-white/85">Full BOQ & TCO</div>
+                    </div>
+                  </button>
+                </div>
+
+                {/* Inline AI Storyline Polisher for Slides */}
+                <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="font-bold text-slate-800 flex items-center gap-1 text-[11px]">
+                      <Sparkles className="w-3.5 h-3.5 coral-text" />
+                      AI Slide Storyline
+                    </span>
+                    <div className="inline-flex rounded-md border border-slate-200 bg-white p-0.5">
+                      {(
+                        [
+                          ['cheapest', 'Economy'],
+                          ['fastest', 'Fast'],
+                          ['best_quality', 'Studio']
+                        ] as const
+                      ).map(([gId, gLabel]) => (
+                        <button
+                          key={gId}
+                          type="button"
+                          onClick={() => {
+                            setRoutingGoal(gId);
+                            saveAtlasRoutingGoal(gId);
+                          }}
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                            routingGoal === gId ? 'coral-bg text-white' : 'text-slate-600'
+                          }`}
+                        >
+                          {gLabel}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={polishingAi}
+                      onClick={async () => {
+                        setPolishingAi(true);
+                        setNarrativeMsg('');
+                        try {
+                          saveAtlasRoutingGoal(routingGoal);
+                          const ov = await polishConsultingNarrativeWithByokGemini(
+                            '',
+                            project,
+                            eng,
+                            standards
+                          );
+                          setNarrativeOverride(ov);
+                          setNarrativeMsg('✓ Applied to .PPTX');
+                        } catch (err: unknown) {
+                          setNarrativeMsg(`⚠ ${(err as Error)?.message || 'Unlock Vault first'}`);
+                        } finally {
+                          setPolishingAi(false);
+                        }
+                      }}
+                      className="flex-1 px-2.5 py-1.5 rounded-lg navy-bg text-white font-bold text-[11px]"
+                    >
+                      {polishingAi ? 'Polishing...' : '✨ Polish PPTX Storyline'}
+                    </button>
+
+                    {onOpenKosh && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowMoreExports(false);
+                          onOpenKosh();
+                        }}
+                        className="p-1.5 rounded-lg border border-slate-300 bg-white text-slate-700"
+                        title="AI Models"
+                      >
+                        <Cpu className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    {!isVaultOpen && onOpenVault && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowMoreExports(false);
+                          onOpenVault();
+                        }}
+                        className="p-1.5 rounded-lg bg-amber-100 border border-amber-300 text-amber-950"
+                        title="Unlock Vault"
+                      >
+                        <KeyRound className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  {narrativeMsg && (
+                    <div className="text-[10px] font-bold text-slate-700">{narrativeMsg}</div>
+                  )}
+                </div>
+
+                {/* Secondary Sheets & Email */}
+                <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => exportPerUnitDatasheetsPdf(project, eng)}
+                    className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 font-bold text-slate-700"
+                  >
+                    Unit Datasheets (.PDF)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={exportingXlsx}
+                    onClick={() => runXlsx(() => exportCommercialPriceXlsx(project, eng, standards, logoDataUrl))}
+                    className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 font-bold text-slate-700"
+                  >
+                    Price Sheet (.XLSX)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={exportingXlsx}
+                    onClick={() => runXlsx(() => exportPartnerRfqXlsx(project, eng, logoDataUrl))}
+                    className="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 font-bold text-amber-950"
+                  >
+                    RFQ ({eng.dealPlaceholders.length})
+                  </button>
+                  {onOpenEmailModal && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoreExports(false);
+                        onOpenEmailModal();
+                      }}
+                      className="ml-auto inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-orange-300 bg-orange-50 hover:bg-orange-100 font-bold text-orange-950"
+                    >
+                      <Mail className="w-3 h-3" />
+                      <span>Email</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 

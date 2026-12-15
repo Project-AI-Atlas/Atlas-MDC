@@ -19,6 +19,7 @@ import {
   isWebAuthnSupported,
   refreshAtlasOpenRouterWallet,
   rememberVaultPassphrase,
+  syncMdcVaultFromCloud,
   unlockMdcVaultWithPassphrase,
   verifyBiometricAndUnlockVault,
   yantraVault
@@ -93,6 +94,7 @@ export const MdcKeyVaultModal: React.FC<MdcKeyVaultModalProps> = ({
   const [showPass, setShowPass] = useState(false);
   const [rememberScope, setRememberScope] = useState<'none' | 'session' | 'device'>('session');
   const [busy, setBusy] = useState(false);
+  const [syncMsg, setSyncMsg] = useState('Locating encrypted vault...');
   const [error, setError] = useState('');
 
   const [keyDrafts, setKeyDrafts] = useState<Record<string, string>>({});
@@ -117,10 +119,15 @@ export const MdcKeyVaultModal: React.FC<MdcKeyVaultModalProps> = ({
 
   useEffect(() => {
     loadKeysFromVault();
+    syncMdcVaultFromCloud()
+      .then(info => {
+        setSyncMsg(info.detail);
+        loadKeysFromVault();
+      })
+      .catch(() => setSyncMsg('Ready to unlock or initialize vault'));
   }, []);
 
-  const handleUnlock = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const runUnlockFlow = async (allowCreate: boolean) => {
     if (!passphrase.trim()) {
       setError('Enter your vault passphrase.');
       return;
@@ -128,20 +135,30 @@ export const MdcKeyVaultModal: React.FC<MdcKeyVaultModalProps> = ({
     setBusy(true);
     setError('');
     try {
-      const ok = await unlockMdcVaultWithPassphrase(passphrase.trim());
+      const ok = await unlockMdcVaultWithPassphrase(passphrase.trim(), allowCreate);
       if (!ok) {
-        setError('Could not unlock vault. Verify your passphrase and cloud connection.');
+        setError(
+          'Could not unlock existing vault with that passphrase. Check passphrase, or click "Create / Reset New Vault" below if this account has no vault yet.'
+        );
         return;
       }
       rememberVaultPassphrase(passphrase.trim(), rememberScope);
       loadKeysFromVault();
       onStatusChange();
-      onNotify('MDC API Key Vault unlocked.');
+      onNotify(allowCreate ? 'Initialized & unlocked MDC API Key Vault.' : 'MDC API Key Vault unlocked.');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Vault unlock failed.');
+      const msg = err instanceof Error ? err.message : 'Vault unlock failed.';
+      setError(
+        `${msg} — Verify your passphrase, or click "Create / Reset New Vault" if no vault exists on this Drive yet.`
+      );
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleUnlock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await runUnlockFlow(false);
   };
 
   const handleBiometricUnlock = async () => {
@@ -226,9 +243,7 @@ export const MdcKeyVaultModal: React.FC<MdcKeyVaultModalProps> = ({
                   : 'Local Device Vault (Not Signed In)'}
               </div>
               <div className="text-[11px] text-slate-500">
-                {authSnap.signedIn
-                  ? 'Encrypted vault auto-located on your connected cloud drive.'
-                  : 'Sign in to sync your encrypted API vault across devices.'}
+                {syncMsg}
               </div>
             </div>
           </div>
@@ -295,8 +310,16 @@ export const MdcKeyVaultModal: React.FC<MdcKeyVaultModalProps> = ({
           </div>
 
           {error && (
-            <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-800 font-semibold">
-              {error}
+            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 space-y-2">
+              <div className="font-semibold">{error}</div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => runUnlockFlow(true)}
+                className="px-3 py-1.5 rounded-lg bg-white border border-red-300 hover:bg-red-100 text-red-900 font-bold text-[11px]"
+              >
+                Create / Initialize New Vault with This Passphrase
+              </button>
             </div>
           )}
 
